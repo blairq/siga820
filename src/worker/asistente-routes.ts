@@ -1177,6 +1177,10 @@ export function registerAsistenteRoutes(
     requirePermission('asistente:exportar_archivos'),
     async (c) => {
       await ensureAsistenteTables(c.env.DB);
+      // Purga perezosa de archivos vencidos (> 2h)
+      await c.env.DB.prepare(
+        `DELETE FROM asistente_archivos WHERE created_at < datetime('now', '-2 hours')`,
+      ).run();
       const user = c.get('user')!;
       const id = String(c.req.param('id') || '').trim();
       if (!/^[a-z0-9_-]{6,40}$/i.test(id)) {
@@ -1190,7 +1194,7 @@ export function registerAsistenteRoutes(
         .bind(id, user.userId)
         .first<{ nombre_archivo: string; mime_type: string; contenido_base64: string }>();
       if (!row) {
-        return c.json({ error: 'Archivo no encontrado o vencido (disponible 24h).' }, 404);
+        return c.json({ error: 'Archivo no encontrado o vencido (disponible 2 horas).' }, 404);
       }
 
       const binStr = atob(row.contenido_base64);
@@ -1286,6 +1290,20 @@ export function registerAsistenteRoutes(
       if (own) conversacionId = own.id;
     }
     if (!conversacionId) {
+      // Tope máximo de 50 conversaciones por usuario (FIFO: borra las más antiguas)
+      await c.env.DB.prepare(
+        `DELETE FROM asistente_conversaciones
+         WHERE usuario_id = ?
+           AND id NOT IN (
+             SELECT id FROM asistente_conversaciones
+             WHERE usuario_id = ?
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 49
+           )`,
+      )
+        .bind(user.userId, user.userId)
+        .run();
+
       const titulo =
         lastUserMsg.replace(/\s+/g, ' ').trim().slice(0, 70) || 'Nueva conversación';
       const ins = await c.env.DB.prepare(
@@ -1630,6 +1648,111 @@ Cómo comportarte como asistente personalizado de este usuario:
     }
     await c.env.SYSTEM_OPS.saveGeminiModel(parsed.data.model);
     return c.json({ ok: true, model: parsed.data.model });
+  });
+
+  // GET /api/admin/advanced/storage — Auditoría de espacio ocupado en BD y archivos temporales
+  app.get('/api/admin/advanced/storage', requireRoles(['ADMIN']), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const safeStat = async (sql: string) => {
+      try {
+        const row = await c.env.DB.prepare(sql).first<{ n: number; bytes: number }>();
+        return { count: Number(row?.n ?? 0), bytes: Number(row?.bytes ?? 0) };
+      } catch {
+        return { count: 0, bytes: 0 };
+      }
+    };
+
+    const [
+      asistArchivos,
+      asistConvs,
+      asistMsgs,
+      asistLogs,
+      docsEst,
+      programas,
+      catedraDocs,
+      portalDocs,
+      uploadSessions,
+      uploadChunks,
+    ] = await Promise.all([
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(tamano_bytes), 0) AS bytes FROM asistente_archivos`),
+      safeStat(`SELECT COUNT(*) AS n, 0 AS bytes FROM asistente_conversaciones`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(text)), 0) AS bytes FROM asistente_mensajes`),
+      safeStat(`SELECT COUNT(*) AS n, 0 AS bytes FROM asistente_uso_log`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(tamano_bytes), 0) AS bytes FROM documentos_estudiante`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(tamano_bytes), 0) AS bytes FROM programas_materia`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(tamano_bytes, 0)), 0) AS bytes FROM catedra_documentos`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(tamano_bytes, 0)), 0) AS bytes FROM documentos_portal`),
+      safeStat(`SELECT COUNT(*) AS n, 0 AS bytes FROM upload_sessions`),
+      safeStat(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(data_base64)), 0) AS bytes FROM upload_chunks`),
+    ]);
+
+    return c.json({
+      policies: {
+        asistenteExportTtlHours: 2,
+        asistenteExportMaxPerUser: 10,
+        asistenteExportMaxGlobalMb: 25,
+        asistenteMaxConvsPerUser: 50,
+        asistenteUsageLogRetentionDays: 90,
+        imagesInChatStoredOnDisk: false,
+      },
+      usage: {
+        asistenteArchivos: asistArchivos,
+        asistenteConversaciones: asistConvs,
+        asistenteMensajes: asistMsgs,
+        asistenteUsoLog: asistLogs,
+        documentosLegajo: docsEst,
+        programas,
+        catedraDocs,
+        portalDocs,
+        uploadSessions,
+        uploadChunks,
+      },
+    });
+  });
+
+  // POST /api/admin/advanced/storage/cleanup — Limpieza integral de temporales, vencidos y logs antiguos
+  app.post('/api/admin/advanced/storage/cleanup', requireRoles(['ADMIN']), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const body = (await c.req.json().catch(() => ({}))) as { purgeAllExports?: boolean };
+
+    const delExports = body.purgeAllExports
+      ? await c.env.DB.prepare(`DELETE FROM asistente_archivos`).run()
+      : await c.env.DB.prepare(
+          `DELETE FROM asistente_archivos WHERE created_at < datetime('now', '-2 hours')`,
+        ).run();
+
+    const delUsageLogs = await c.env.DB.prepare(
+      `DELETE FROM asistente_uso_log WHERE created_at < datetime('now', '-90 days')`,
+    ).run();
+
+    let removedUploads = 0;
+    try {
+      const delUploads = await c.env.DB.prepare(
+        `DELETE FROM upload_sessions
+         WHERE (status = 'COMPLETED' AND updated_at < datetime('now', '-7 days'))
+            OR (status != 'COMPLETED' AND expires_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`,
+      ).run();
+      removedUploads = Number(delUploads.meta?.changes ?? 0);
+      await c.env.DB.prepare(
+        `DELETE FROM upload_chunks WHERE upload_id NOT IN (SELECT id FROM upload_sessions)`,
+      ).run();
+    } catch {
+      // upload_sessions opcional si no se creó aún
+    }
+
+    let diskTmp = { removedFiles: 0, freedBytes: 0 };
+    if (c.env.SYSTEM_OPS?.cleanupTempFiles) {
+      diskTmp = await c.env.SYSTEM_OPS.cleanupTempFiles();
+    }
+
+    return c.json({
+      ok: true,
+      removedExports: Number(delExports.meta?.changes ?? 0),
+      removedOldUsageLogs: Number(delUsageLogs.meta?.changes ?? 0),
+      removedUploadSessions: removedUploads,
+      diskTmpRemovedFiles: diskTmp.removedFiles,
+      diskTmpFreedBytes: diskTmp.freedBytes,
+    });
   });
 
   // GET /api/admin/setup/gemini-models — Consulta modelos en vivo disponibles para la API Key + uso local

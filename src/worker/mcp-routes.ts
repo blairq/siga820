@@ -1186,13 +1186,39 @@ async function runMcpToolHandler(
           )`,
         ).run();
 
-        // Auto-limpieza de exportaciones mayores a 24 horas
+        // Políticas estrictas de espacio en asistente_archivos:
+        // 1) Auto-limpieza de exportaciones mayores a 2 horas
         await c.env.DB.prepare(
-          `DELETE FROM asistente_archivos WHERE created_at < datetime('now', '-24 hours')`,
+          `DELETE FROM asistente_archivos WHERE created_at < datetime('now', '-2 hours')`,
         ).run();
 
         const archivoId = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
         const ownerId = tokenRow.creado_por ?? 0;
+
+        // 2) Tope máximo de 10 archivos simultáneos por usuario (FIFO: borra los más antiguos)
+        await c.env.DB.prepare(
+          `DELETE FROM asistente_archivos
+           WHERE usuario_id = ?
+             AND id NOT IN (
+               SELECT id FROM asistente_archivos
+               WHERE usuario_id = ?
+               ORDER BY created_at DESC
+               LIMIT 9
+             )`,
+        )
+          .bind(ownerId, ownerId)
+          .run();
+
+        // 3) Tope global máximo de 50 archivos / 25 MB (FIFO)
+        await c.env.DB.prepare(
+          `DELETE FROM asistente_archivos
+           WHERE id NOT IN (
+             SELECT id FROM asistente_archivos
+             ORDER BY created_at DESC
+             LIMIT 49
+           )`,
+        ).run();
+
         await c.env.DB.prepare(
           `INSERT INTO asistente_archivos (id, usuario_id, nombre_archivo, mime_type, formato, tamano_bytes, contenido_base64)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -1207,6 +1233,20 @@ async function runMcpToolHandler(
             generated.base64,
           )
           .run();
+
+        // Si el total global supera 25 MB, eliminar los más viejos (excepto el recién creado)
+        const totalSizeRow = await c.env.DB.prepare(
+          `SELECT COALESCE(SUM(tamano_bytes), 0) AS total FROM asistente_archivos`,
+        ).first<{ total: number }>();
+        if (Number(totalSizeRow?.total ?? 0) > 25 * 1024 * 1024) {
+          await c.env.DB.prepare(
+            `DELETE FROM asistente_archivos
+             WHERE id != ?
+               AND id IN (SELECT id FROM asistente_archivos WHERE id != ? ORDER BY created_at ASC LIMIT 10)`,
+          )
+            .bind(archivoId, archivoId)
+            .run();
+        }
 
         return okTool({
           archivoId,
