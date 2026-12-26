@@ -25,7 +25,7 @@ import {
   searchMcpToolsForUser,
 } from './mcp-routes';
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
 
 const DIA_SEMANA_NOMBRE: Record<number, string> = {
   1: 'Lunes',
@@ -556,18 +556,18 @@ export async function buildPersonalizedUserContext(
 
 export const AVAILABLE_GEMINI_MODELS = [
   {
-    id: 'gemini-2.5-flash',
-    nombre: 'Gemini 2.5 Flash',
+    id: 'gemini-3.5-flash',
+    nombre: 'Gemini 3.5 Flash',
     descripcion: 'Mejor equilibrio velocidad, razonamiento y uso de herramientas MCP (Recomendado).',
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    nombre: 'Gemini 2.5 Flash-Lite',
+    id: 'gemini-3.5-flash-lite',
+    nombre: 'Gemini 3.5 Flash-Lite',
     descripcion: 'Ultra rápido y económico; ideal para consultas frecuentes y mayor cupo diario.',
   },
   {
-    id: 'gemini-2.5-pro',
-    nombre: 'Gemini 2.5 Pro',
+    id: 'gemini-pro-latest',
+    nombre: 'Gemini Pro (Latest)',
     descripcion: 'Máxima capacidad de razonamiento para consultas complejas y análisis normativos.',
   },
 ] as const;

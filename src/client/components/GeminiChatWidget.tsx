@@ -79,7 +79,7 @@ function formatConvDate(iso: string): string {
 export function GeminiChatWidget({ user, currentRoute }: Props) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<AsistenteStatus | null>(null);
-  const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash');
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash');
   const [conversacionId, setConversacionId] = useState<number | null>(null);
   const [conversaciones, setConversaciones] = useState<ConvSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
@@ -121,7 +121,7 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
         .then((st) => {
           if (!active) return;
           setStatus(st);
-          setSelectedModel((prev) => prev || st.model || 'gemini-2.5-flash');
+          setSelectedModel((prev) => prev || st.model || 'gemini-3.5-flash');
         })
         .catch(() => {
           if (active) setStatus(null);
