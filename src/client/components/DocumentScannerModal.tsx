@@ -24,6 +24,7 @@ export interface DocumentScannerModalProps {
   onClose: () => void;
   docTypeLabel: string;
   onPdfReady: (file: File, pageCount: number) => Promise<void> | void;
+  extraHeaderAction?: React.ReactNode;
 }
 
 type Step = 1 | 2 | 3 | 4;
@@ -331,6 +332,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   onClose,
   docTypeLabel,
   onPdfReady,
+  extraHeaderAction,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -356,6 +358,8 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
 
   // Camera state
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
   const [torchSupported, setTorchSupported] = useState(false);
@@ -477,13 +481,21 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       return;
     }
 
-    navigator.mediaDevices
-      .getUserMedia({
-        video: {
+    const videoConstraints: MediaTrackConstraints = selectedDeviceId
+      ? {
+          deviceId: { exact: selectedDeviceId },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        }
+      : {
           facingMode: { ideal: facingMode },
           width: { ideal: 1920 },
           height: { ideal: 1080 },
-        },
+        };
+
+    navigator.mediaDevices
+      .getUserMedia({
+        video: videoConstraints,
         audio: false,
       })
       .then((stream) => {
@@ -508,6 +520,21 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
           setTorchSupported(false);
         }
         setTorchEnabled(false);
+
+        if (navigator.mediaDevices?.enumerateDevices) {
+          navigator.mediaDevices
+            .enumerateDevices()
+            .then((all) => {
+              if (cancelled) return;
+              const cams = all.filter((d) => d.kind === 'videoinput');
+              setVideoDevices(cams);
+              if (!selectedDeviceId && cams.length > 0) {
+                const activeId = track?.getSettings?.().deviceId;
+                if (activeId) setSelectedDeviceId(activeId);
+              }
+            })
+            .catch(() => {});
+        }
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -527,7 +554,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       cancelled = true;
       stopCamera();
     };
-  }, [open, step, facingMode, stopCamera]);
+  }, [open, step, facingMode, selectedDeviceId, stopCamera]);
 
   // Throttled live edge detection overlay on Step 1 (+ optional auto-capture when enabled)
   useEffect(() => {
@@ -1056,14 +1083,17 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
               {docTypeLabel}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Cerrar escáner"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors focus-visible:outline-2 focus-visible:outline-teal-400"
-          >
-            <IconClose />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {extraHeaderAction}
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label="Cerrar escáner"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors focus-visible:outline-2 focus-visible:outline-teal-400"
+            >
+              <IconClose />
+            </button>
+          </div>
         </div>
 
         {/* 4-Step Progress Stepper */}
@@ -1197,11 +1227,26 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                           <IconTorch active={torchEnabled} />
                         </button>
                       )}
+                      {videoDevices.length > 1 && (
+                        <select
+                          aria-label="Seleccionar cámara"
+                          value={selectedDeviceId}
+                          onChange={(e) => setSelectedDeviceId(e.target.value)}
+                          className="h-10 max-w-[190px] truncate rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-md focus:border-teal-400 focus:outline-none"
+                        >
+                          {videoDevices.map((d, idx) => (
+                            <option key={d.deviceId} value={d.deviceId} className="bg-slate-900 text-white">
+                              {d.label || `Cámara ${idx + 1}`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
-                        onClick={() =>
-                          setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
-                        }
+                        onClick={() => {
+                          setSelectedDeviceId('');
+                          setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
+                        }}
                         aria-label="Cambiar cámara"
                         className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white hover:bg-black/65 backdrop-blur-md transition-colors"
                       >
