@@ -1824,7 +1824,18 @@ describe('SIGA 820 API Integration Tests', () => {
       const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
       const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
 
-      // 1. Con permiso habilitado por defecto, puede listar sus conversaciones
+      // 1. Con permiso habilitado por defecto, puede listar sus conversaciones y recibe contexto personalizado
+      const statusEstRes = await api('GET', '/api/asistente/status', { cookie: estCookie });
+      expect(statusEstRes.status).toBe(200);
+      const statusEst = (await statusEstRes.json()) as { profileSummary?: string[] };
+      expect(statusEst.profileSummary?.some((b) => b.includes('Legajo'))).toBe(true);
+
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const statusDocRes = await api('GET', '/api/asistente/status', { cookie: docCookie });
+      expect(statusDocRes.status).toBe(200);
+      const statusDoc = (await statusDocRes.json()) as { profileSummary?: string[] };
+      expect(statusDoc.profileSummary?.some((b) => b.includes('cátedra'))).toBe(true);
+
       const okBefore = await api('GET', '/api/asistente/conversaciones', { cookie: estCookie });
       expect(okBefore.status).toBe(200);
       const okJson = (await okBefore.json()) as { conversaciones: unknown[] };

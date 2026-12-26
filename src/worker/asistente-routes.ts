@@ -27,6 +27,533 @@ import {
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
+const DIA_SEMANA_NOMBRE: Record<number, string> = {
+  1: 'Lunes',
+  2: 'Martes',
+  3: 'Miércoles',
+  4: 'Jueves',
+  5: 'Viernes',
+  6: 'Sábado',
+  7: 'Domingo',
+};
+
+const DOCS_LEGAJO_OBLIGATORIOS = [
+  'DNI_FRENTE',
+  'DNI_DORSO',
+  'TITULO_SECUNDARIO',
+  'PARTIDA_NACIMIENTO',
+  'CERTIFICADO_MEDICO',
+] as const;
+
+export interface PersonalizedUserContext {
+  contextBlock: string;
+  summaryBadges: string[];
+}
+
+export async function buildPersonalizedUserContext(
+  db: Env['DB'],
+  user: { userId: number; nombre: string; email: string; rol: string },
+  roles: string[],
+): Promise<PersonalizedUserContext> {
+  const sections: string[] = [];
+  const summaryBadges: string[] = [];
+
+  // Fecha y hora actual en Argentina
+  const nowAr = new Intl.DateTimeFormat('es-AR', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    weekday: 'long',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+
+  sections.push(
+    `=== PERFIL DEL USUARIO AUTENTICADO ===\n` +
+      `Fecha y hora actual (Trelew, Chubut): ${nowAr}\n` +
+      `Nombre: ${user.nombre}\n` +
+      `Email: ${user.email}\n` +
+      `Roles activos: ${roles.join(', ')}`,
+  );
+
+  // 1. Cargos institucionales en Organigrama
+  try {
+    const cargosRes = await db
+      .prepare(
+        `SELECT oc.nombre_cargo, oc.categoria, p.nombre_corto AS plan_nombre
+         FROM organigrama_cargos oc
+         LEFT JOIN planes_estudio p ON p.id = oc.plan_id
+         WHERE oc.activo = 1
+           AND (oc.usuario_id = ? OR LOWER(oc.titular_email) = LOWER(?))
+         ORDER BY oc.orden ASC`,
+      )
+      .bind(user.userId, user.email)
+      .all<{ nombre_cargo: string; categoria: string; plan_nombre: string | null }>();
+    const cargos = cargosRes.results ?? [];
+    if (cargos.length > 0) {
+      const lines = cargos.map(
+        (c) => `- ${c.nombre_cargo} (${c.categoria})${c.plan_nombre ? ` · Carrera: ${c.plan_nombre}` : ''}`,
+      );
+      sections.push(`=== CARGOS EN EL ORGANIGRAMA ===\n${lines.join('\n')}`);
+      summaryBadges.push(`Cargo: ${cargos[0].nombre_cargo}`);
+    }
+  } catch {
+    // Tabla opcional en entornos antiguos
+  }
+
+  // 2. Perfil de ESTUDIANTE (carreras, legajo, cursadas + horarios, calificaciones, mesas de final)
+  try {
+    const est = await db
+      .prepare(
+        `SELECT id, dni, apellido, nombre, email_contacto, telefono, condicion_ingreso
+         FROM estudiantes
+         WHERE usuario_id = ?
+         LIMIT 1`,
+      )
+      .bind(user.userId)
+      .first<{
+        id: number;
+        dni: string;
+        apellido: string;
+        nombre: string;
+        email_contacto: string | null;
+        telefono: string | null;
+        condicion_ingreso: string;
+      }>();
+
+    if (est) {
+      const [carrerasRes, docsRes, cursadasRes, califRes, finalesRes] = await Promise.all([
+        db
+          .prepare(
+            `SELECT ic.id, ic.cohorte, ic.estado, ic.legajo_interno, p.codigo, p.nombre_corto
+             FROM inscripciones_carrera ic
+             JOIN planes_estudio p ON p.id = ic.plan_id
+             WHERE ic.estudiante_id = ?
+             ORDER BY ic.cohorte DESC`,
+          )
+          .bind(est.id)
+          .all<{
+            id: number;
+            cohorte: number;
+            estado: string;
+            legajo_interno: string | null;
+            codigo: string;
+            nombre_corto: string;
+          }>(),
+        db
+          .prepare(
+            `SELECT tipo, estado_validacion AS estado, nombre_archivo, created_at
+             FROM documentos_estudiante
+             WHERE estudiante_id = ?
+             ORDER BY created_at DESC`,
+          )
+          .bind(est.id)
+          .all<{ tipo: string; estado: string; nombre_archivo: string; created_at: string }>(),
+        db
+          .prepare(
+            `SELECT ic.catedra_id, ic.ciclo_lectivo, ic.estado,
+                    c.comision, c.cuatrimestre, c.horario, c.aula,
+                    m.numero AS mat_num, m.anio AS mat_anio, m.nombre AS mat_nombre,
+                    p.nombre_corto AS plan_nombre
+             FROM inscripciones_cursada ic
+             JOIN catedras c ON c.id = ic.catedra_id
+             JOIN materias m ON m.id = ic.materia_id
+             JOIN planes_estudio p ON p.id = c.plan_id
+             WHERE ic.estudiante_id = ? AND ic.estado != 'BAJA'
+             ORDER BY ic.ciclo_lectivo DESC, m.anio ASC, m.numero ASC
+             LIMIT 25`,
+          )
+          .bind(est.id)
+          .all<{
+            catedra_id: number;
+            ciclo_lectivo: number;
+            estado: string;
+            comision: string;
+            cuatrimestre: string;
+            horario: string | null;
+            aula: string | null;
+            mat_num: number;
+            mat_anio: number;
+            mat_nombre: string;
+            plan_nombre: string;
+          }>(),
+        db
+          .prepare(
+            `SELECT cal.instancia, cal.condicion, cal.nota, cal.ausente, cal.fecha,
+                    m.numero AS mat_num, m.nombre AS mat_nombre, p.nombre_corto AS plan_nombre
+             FROM calificaciones cal
+             JOIN materias m ON m.id = cal.materia_id
+             JOIN planes_estudio p ON p.id = cal.plan_id
+             WHERE cal.estudiante_id = ?
+             ORDER BY COALESCE(cal.fecha, cal.created_at) DESC
+             LIMIT 35`,
+          )
+          .bind(est.id)
+          .all<{
+            instancia: string;
+            condicion: string;
+            nota: number | null;
+            ausente: number;
+            fecha: string | null;
+            mat_num: number;
+            mat_nombre: string;
+            plan_nombre: string;
+          }>(),
+        db
+          .prepare(
+            `SELECT inf.condicion_mesa, inf.estado,
+                    mf.llamado, mf.fecha, mf.hora, mf.aula, mf.estado AS mesa_estado,
+                    m.nombre AS mat_nombre, p.nombre_corto AS plan_nombre
+             FROM inscripciones_final inf
+             JOIN mesas_final mf ON mf.id = inf.mesa_final_id
+             JOIN materias m ON m.id = inf.materia_id
+             JOIN planes_estudio p ON p.id = mf.plan_id
+             WHERE inf.estudiante_id = ? AND inf.estado != 'BAJA'
+             ORDER BY mf.fecha DESC
+             LIMIT 15`,
+          )
+          .bind(est.id)
+          .all<{
+            condicion_mesa: string;
+            estado: string;
+            llamado: string;
+            fecha: string;
+            hora: string | null;
+            aula: string | null;
+            mesa_estado: string;
+            mat_nombre: string;
+            plan_nombre: string;
+          }>(),
+      ]);
+
+      const carreras = carrerasRes.results ?? [];
+      const docs = docsRes.results ?? [];
+      const cursadas = cursadasRes.results ?? [];
+      const califs = califRes.results ?? [];
+      const finales = finalesRes.results ?? [];
+
+      // Horarios estructurados de las cátedras que cursa
+      const horariosByCatedra = new Map<number, string[]>();
+      if (cursadas.length > 0) {
+        try {
+          const catIds = cursadas.map((c) => c.catedra_id);
+          const placeholders = catIds.map(() => '?').join(',');
+          const hRes = await db
+            .prepare(
+              `SELECT catedra_id, dia_semana, hora_inicio, hora_fin, aula
+               FROM catedra_horarios
+               WHERE catedra_id IN (${placeholders})
+               ORDER BY dia_semana ASC, hora_inicio ASC`,
+            )
+            .bind(...catIds)
+            .all<{
+              catedra_id: number;
+              dia_semana: number;
+              hora_inicio: string;
+              hora_fin: string;
+              aula: string | null;
+            }>();
+          for (const h of hRes.results ?? []) {
+            const arr = horariosByCatedra.get(h.catedra_id) ?? [];
+            arr.push(
+              `${DIA_SEMANA_NOMBRE[h.dia_semana] ?? `Día ${h.dia_semana}`} ${h.hora_inicio}-${h.hora_fin}${h.aula ? ` (${h.aula})` : ''}`,
+            );
+            horariosByCatedra.set(h.catedra_id, arr);
+          }
+        } catch {
+          // catedra_horarios opcional
+        }
+      }
+
+      const estLines: string[] = [
+        `=== PERFIL ESTUDIANTE ===`,
+        `Estudiante: ${est.apellido}, ${est.nombre} · DNI: ${est.dni} · Condición ingreso: ${est.condicion_ingreso}`,
+        `Contacto cargado: email=${est.email_contacto || 'sin cargar'}, teléfono=${est.telefono || 'sin cargar'}`,
+      ];
+
+      if (carreras.length > 0) {
+        estLines.push(
+          `Carreras inscriptas (${carreras.length}):\n` +
+            carreras
+              .map(
+                (c) =>
+                  `- ${c.nombre_corto} (${c.codigo}) · Cohorte ${c.cohorte} · Estado: ${c.estado}${c.legajo_interno ? ` · Legajo: ${c.legajo_interno}` : ''}`,
+              )
+              .join('\n'),
+        );
+        summaryBadges.push(
+          carreras.length === 1 ? carreras[0].nombre_corto : `${carreras.length} carreras`,
+        );
+      }
+
+      // Estado del legajo documental
+      const bestStateByType = new Map<string, string>();
+      for (const d of docs) {
+        const prev = bestStateByType.get(d.tipo);
+        if (!prev || d.estado === 'APROBADO') bestStateByType.set(d.tipo, d.estado);
+      }
+      const aprobadosOblig = DOCS_LEGAJO_OBLIGATORIOS.filter(
+        (t) => bestStateByType.get(t) === 'APROBADO',
+      ).length;
+      const faltantesOblig = DOCS_LEGAJO_OBLIGATORIOS.filter((t) => !bestStateByType.has(t));
+      estLines.push(
+        `Documentación del legajo (${docs.length} archivo(s) subidos; ${aprobadosOblig}/${DOCS_LEGAJO_OBLIGATORIOS.length} obligatorios aprobados):` +
+          (docs.length > 0
+            ? '\n' +
+              Array.from(bestStateByType.entries())
+                .map(([tipo, estado]) => `- ${tipo}: ${estado}`)
+                .join('\n')
+            : ' Ningún documento cargado todavía.') +
+          (faltantesOblig.length > 0 ? `\nFaltantes obligatorios: ${faltantesOblig.join(', ')}` : ''),
+      );
+      summaryBadges.push(`Legajo ${aprobadosOblig}/${DOCS_LEGAJO_OBLIGATORIOS.length}`);
+
+      if (cursadas.length > 0) {
+        estLines.push(
+          `Cursadas y horarios (${cursadas.length}):\n` +
+            cursadas
+              .map((c) => {
+                const hs = horariosByCatedra.get(c.catedra_id);
+                const horarioTxt = hs?.length
+                  ? hs.join(' / ')
+                  : c.horario || 'sin horario cargado';
+                return `- [${c.plan_nombre}] ${c.mat_anio}° Año · ${c.mat_nombre} (Com. ${c.comision}, Ciclo ${c.ciclo_lectivo}, ${c.estado}) · Horario: ${horarioTxt}${c.aula ? ` · Aula: ${c.aula}` : ''}`;
+              })
+              .join('\n'),
+        );
+        summaryBadges.push(`${cursadas.length} cursada(s)`);
+      }
+
+      if (califs.length > 0) {
+        const notasNum = califs
+          .filter((c) => typeof c.nota === 'number' && !c.ausente)
+          .map((c) => c.nota as number);
+        const prom =
+          notasNum.length > 0
+            ? (notasNum.reduce((a, b) => a + b, 0) / notasNum.length).toFixed(2)
+            : 'N/A';
+        const aprobadas = califs.filter((c) =>
+          ['Promocionada', 'Final', 'Equivalencia'].includes(c.condicion),
+        ).length;
+        estLines.push(
+          `Calificaciones registradas (${califs.length} recientes · ${aprobadas} aprobadas/promocionadas · Promedio: ${prom}):\n` +
+            califs
+              .slice(0, 20)
+              .map(
+                (c) =>
+                  `- ${c.mat_nombre} (${c.instancia}): ${c.condicion}${c.nota !== null ? ` · Nota ${c.nota}` : ''}${c.ausente ? ' (Ausente)' : ''}${c.fecha ? ` · ${c.fecha}` : ''}`,
+              )
+              .join('\n'),
+        );
+      }
+
+      if (finales.length > 0) {
+        estLines.push(
+          `Mesas de examen final inscriptas (${finales.length}):\n` +
+            finales
+              .map(
+                (f) =>
+                  `- ${f.mat_nombre} (${f.plan_nombre}) · ${f.llamado} · Fecha: ${f.fecha}${f.hora ? ` ${f.hora}` : ''}${f.aula ? ` · Aula: ${f.aula}` : ''} · Condición: ${f.condicion_mesa} · Estado: ${f.estado}`,
+              )
+              .join('\n'),
+        );
+      }
+
+      sections.push(estLines.join('\n'));
+    }
+  } catch {
+    // Continuar sin bloquear el asistente
+  }
+
+  // 3. Perfil de DOCENTE (cátedras que dicta, horarios, inscriptos, mesas donde es tribunal)
+  try {
+    const doc = await db
+      .prepare(
+        `SELECT id, dni, apellido, nombre, titulo_habilitante, horario_consulta, classroom_code
+         FROM docentes_perfil
+         WHERE usuario_id = ?
+         LIMIT 1`,
+      )
+      .bind(user.userId)
+      .first<{
+        id: number;
+        dni: string | null;
+        apellido: string;
+        nombre: string;
+        titulo_habilitante: string | null;
+        horario_consulta: string | null;
+        classroom_code: string | null;
+      }>();
+
+    if (doc) {
+      const [catsRes, mesasRes] = await Promise.all([
+        db
+          .prepare(
+            `SELECT c.id AS catedra_id, c.ciclo_lectivo, c.cuatrimestre, c.comision, c.horario, c.aula, c.activa,
+                    cd.rol_en_catedra,
+                    m.numero AS mat_num, m.anio AS mat_anio, m.nombre AS mat_nombre,
+                    p.nombre_corto AS plan_nombre,
+                    (SELECT COUNT(*) FROM inscripciones_cursada ic WHERE ic.catedra_id = c.id AND ic.estado != 'BAJA') AS inscriptos
+             FROM catedra_docentes cd
+             JOIN catedras c ON c.id = cd.catedra_id
+             JOIN materias m ON m.id = c.materia_id
+             JOIN planes_estudio p ON p.id = c.plan_id
+             WHERE cd.docente_perfil_id = ?
+             ORDER BY c.activa DESC, c.ciclo_lectivo DESC, m.anio ASC, m.numero ASC
+             LIMIT 25`,
+          )
+          .bind(doc.id)
+          .all<{
+            catedra_id: number;
+            ciclo_lectivo: number;
+            cuatrimestre: string;
+            comision: string;
+            horario: string | null;
+            aula: string | null;
+            activa: number;
+            rol_en_catedra: string;
+            mat_num: number;
+            mat_anio: number;
+            mat_nombre: string;
+            plan_nombre: string;
+            inscriptos: number;
+          }>(),
+        db
+          .prepare(
+            `SELECT mf.id, mf.llamado, mf.fecha, mf.hora, mf.aula, mf.estado,
+                    m.nombre AS mat_nombre, p.nombre_corto AS plan_nombre,
+                    (SELECT COUNT(*) FROM inscripciones_final inf WHERE inf.mesa_final_id = mf.id AND inf.estado != 'BAJA') AS inscriptos
+             FROM mesas_final mf
+             JOIN materias m ON m.id = mf.materia_id
+             JOIN planes_estudio p ON p.id = mf.plan_id
+             WHERE mf.estado = 'ABIERTA'
+               AND (
+                 mf.presidente_id = ? OR mf.vocal1_id = ? OR mf.vocal2_id = ?
+                 OR mf.materia_id IN (
+                   SELECT c2.materia_id FROM catedra_docentes cd2 JOIN catedras c2 ON c2.id = cd2.catedra_id WHERE cd2.docente_perfil_id = ?
+                 )
+               )
+             ORDER BY mf.fecha ASC
+             LIMIT 15`,
+          )
+          .bind(doc.id, doc.id, doc.id, doc.id)
+          .all<{
+            id: number;
+            llamado: string;
+            fecha: string;
+            hora: string | null;
+            aula: string | null;
+            estado: string;
+            mat_nombre: string;
+            plan_nombre: string;
+            inscriptos: number;
+          }>(),
+      ]);
+
+      const cats = catsRes.results ?? [];
+      const mesas = mesasRes.results ?? [];
+
+      const horariosByCatedra = new Map<number, string[]>();
+      if (cats.length > 0) {
+        try {
+          const catIds = cats.map((c) => c.catedra_id);
+          const placeholders = catIds.map(() => '?').join(',');
+          const hRes = await db
+            .prepare(
+              `SELECT catedra_id, dia_semana, hora_inicio, hora_fin, aula
+               FROM catedra_horarios
+               WHERE catedra_id IN (${placeholders})
+               ORDER BY dia_semana ASC, hora_inicio ASC`,
+            )
+            .bind(...catIds)
+            .all<{
+              catedra_id: number;
+              dia_semana: number;
+              hora_inicio: string;
+              hora_fin: string;
+              aula: string | null;
+            }>();
+          for (const h of hRes.results ?? []) {
+            const arr = horariosByCatedra.get(h.catedra_id) ?? [];
+            arr.push(
+              `${DIA_SEMANA_NOMBRE[h.dia_semana] ?? `Día ${h.dia_semana}`} ${h.hora_inicio}-${h.hora_fin}${h.aula ? ` (${h.aula})` : ''}`,
+            );
+            horariosByCatedra.set(h.catedra_id, arr);
+          }
+        } catch {
+          // opcional
+        }
+      }
+
+      const docLines: string[] = [
+        `=== PERFIL DOCENTE ===`,
+        `Docente: ${doc.apellido}, ${doc.nombre}${doc.titulo_habilitante ? ` · Título: ${doc.titulo_habilitante}` : ''}${doc.horario_consulta ? ` · Horario de consulta: ${doc.horario_consulta}` : ''}`,
+      ];
+
+      if (cats.length > 0) {
+        docLines.push(
+          `Cátedras asignadas (${cats.length}):\n` +
+            cats
+              .map((c) => {
+                const hs = horariosByCatedra.get(c.catedra_id);
+                const horarioTxt = hs?.length
+                  ? hs.join(' / ')
+                  : c.horario || 'sin horario cargado';
+                return `- [ID ${c.catedra_id}] ${c.mat_nombre} (${c.plan_nombre}, ${c.mat_anio}° Año, Com. ${c.comision}, Ciclo ${c.ciclo_lectivo}) · Rol: ${c.rol_en_catedra} · Inscriptos: ${c.inscriptos} · Horario: ${horarioTxt}${c.aula ? ` · Aula: ${c.aula}` : ''}`;
+              })
+              .join('\n'),
+        );
+        summaryBadges.push(`${cats.length} cátedra(s)`);
+      }
+
+      if (mesas.length > 0) {
+        docLines.push(
+          `Mesas de final abiertas vinculadas (${mesas.length}):\n` +
+            mesas
+              .map(
+                (m) =>
+                  `- [Mesa #${m.id}] ${m.mat_nombre} (${m.plan_nombre}) · ${m.llamado} · Fecha: ${m.fecha}${m.hora ? ` ${m.hora}` : ''}${m.aula ? ` · Aula: ${m.aula}` : ''} · Inscriptos: ${m.inscriptos}`,
+              )
+              .join('\n'),
+        );
+        summaryBadges.push(`${mesas.length} mesa(s) abierta(s)`);
+      }
+
+      sections.push(docLines.join('\n'));
+    }
+  } catch {
+    // Continuar sin bloquear el asistente
+  }
+
+  // 4. Contexto institucional resumido para gestión (ADMIN / SECRETARIA / AUDITORIA)
+  if (roles.some((r) => r === 'ADMIN' || r === 'SECRETARIA' || r === 'AUDITORIA')) {
+    try {
+      const [estCount, docCount, catCount, mesasCount, docsPend] = await Promise.all([
+        db.prepare(`SELECT COUNT(*) AS n FROM estudiantes`).first<{ n: number }>(),
+        db.prepare(`SELECT COUNT(*) AS n FROM docentes_perfil`).first<{ n: number }>(),
+        db.prepare(`SELECT COUNT(*) AS n FROM catedras WHERE activa = 1`).first<{ n: number }>(),
+        db.prepare(`SELECT COUNT(*) AS n FROM mesas_final WHERE estado = 'ABIERTA'`).first<{ n: number }>(),
+        db.prepare(`SELECT COUNT(*) AS n FROM documentos_estudiante WHERE estado_validacion = 'PENDIENTE'`).first<{ n: number }>(),
+      ]);
+      sections.push(
+        `=== RESUMEN INSTITUCIONAL EN VIVO ===\n` +
+          `Estudiantes registrados: ${estCount?.n ?? 0} · Docentes: ${docCount?.n ?? 0} · Cátedras activas: ${catCount?.n ?? 0} · Mesas de final abiertas: ${mesasCount?.n ?? 0} · Documentos de legajo pendientes de revisión: ${docsPend?.n ?? 0}`,
+      );
+      if (summaryBadges.length === 0) {
+        summaryBadges.push(`Contexto institucional (${estCount?.n ?? 0} est.)`);
+      }
+    } catch {
+      // opcional
+    }
+  }
+
+  return {
+    contextBlock: sections.join('\n\n'),
+    summaryBadges,
+  };
+}
+
 export const AVAILABLE_GEMINI_MODELS = [
   {
     id: 'gemini-2.5-flash',
@@ -305,6 +832,7 @@ export function registerAsistenteRoutes(
       const configured = Boolean(c.env.GEMINI_API_KEY?.trim());
       const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
       const allowedTools = listAllowedMcpToolsForUser(eff.roles, eff.permisos);
+      const personalized = await buildPersonalizedUserContext(c.env.DB, user, eff.roles);
       return c.json({
         configured,
         model: c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
@@ -313,6 +841,7 @@ export function registerAsistenteRoutes(
         userRoles: eff.roles,
         allowedActionsCount: allowedTools.length,
         canUseChat: eff.permisos.has('asistente:usar'),
+        profileSummary: personalized.summaryBadges,
       });
     },
   );
@@ -514,15 +1043,18 @@ export function registerAsistenteRoutes(
         .run();
     }
 
-    const systemPrompt = `Sos el Asistente Institucional oficial de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina).
-Usuario actual: ${user.nombre} (${user.email}) · Roles: ${eff.roles.join(', ')}${isReadOnly ? ' (SOLO LECTURA)' : ''}.
-Pantalla actual del usuario: ${parsed.data.currentRoute || 'desconocida'}.
-Acciones MCP habilitadas para este usuario: ${allowedCount}.
+    const personalized = await buildPersonalizedUserContext(c.env.DB, user, eff.roles);
 
-Cómo operar con el MCP de SIGA 820:
-- NO tenés todas las herramientas cargadas de antemano. Cuando necesites consultar datos reales o ejecutar una acción en SIGA 820, llamá PRIMERO a "buscar_acciones_mcp" con palabras clave (ej. "aulas", "mesas", "estudiantes", "trayectoria", "planes", "organigrama", "catedras", "usuarios").
+    const systemPrompt = `Sos el Asistente Institucional personalizado de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina) asignado a ${user.nombre}.
+Pantalla actual del usuario: ${parsed.data.currentRoute || 'desconocida'}.
+Acciones MCP habilitadas para este usuario: ${allowedCount}.${isReadOnly ? ' (PERFIL DE SOLO LECTURA)' : ''}
+
+${personalized.contextBlock}
+
+Cómo comportarte como asistente personalizado de este usuario:
+- Ya conocés el perfil real de ${user.nombre} arriba (sus carreras, materias, horarios, estado de legajo, calificaciones, cátedras que dicta, mesas y/o cargos según corresponda). Usá esa información de inmediato para responder con precisión sin pedirle datos que ya tenés cargados.
+- Si el usuario pregunta por algo más detallado o actualizado (ej. buscar otro estudiante, ver correlatividades completas, cargar una nota, listar aulas, consultar programas o documentación de cátedra), llamá PRIMERO a "buscar_acciones_mcp" con palabras clave y luego a "ejecutar_accion_mcp" con el nombre exacto de la herramienta encontrada.
 - "buscar_acciones_mcp" SOLO te devolverá acciones para las que este usuario tiene permiso real.
-- Luego llamá a "ejecutar_accion_mcp" con el nombre exacto de la herramienta encontrada y sus argumentos.
 - Antes de ejecutar acciones destructivas (eliminar/revocar), pedí confirmación breve al usuario salvo que ya lo haya pedido explícitamente.
 - Si una acción no aparece en "buscar_acciones_mcp", explicale amablemente que su rol/permisos actuales no incluyen esa operación.
 - Respondé siempre en español rioplatense claro, conciso y práctico.`;

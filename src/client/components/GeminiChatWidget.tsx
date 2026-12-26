@@ -31,6 +31,7 @@ interface AsistenteStatus {
   availableModels: GeminiModelOption[];
   canConfigureInUi: boolean;
   allowedActionsCount: number;
+  profileSummary?: string[];
 }
 
 interface ChatTraceItem {
@@ -299,21 +300,38 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
             </div>
           </div>
 
-          {/* Barra de modelo */}
+          {/* Barra de modelo y contexto personalizado */}
           {status && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)]/70 px-3.5 py-2 text-[11px]">
-              <span className="font-semibold text-[var(--text-muted)]">Modelo:</span>
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--text)]"
-              >
-                {(status.availableModels ?? []).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.nombre}
-                  </option>
-                ))}
-              </select>
+            <div className="shrink-0 space-y-1.5 border-b border-[var(--border)] bg-[var(--bg-subtle)]/70 px-3.5 py-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--text-muted)]">Modelo:</span>
+                <select
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--text)]"
+                >
+                  {(status.availableModels ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {status.profileSummary && status.profileSummary.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Contexto cargado:
+                  </span>
+                  {status.profileSummary.map((badge, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded-full border border-[var(--accent)]/30 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]"
+                    >
+                      {badge}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
