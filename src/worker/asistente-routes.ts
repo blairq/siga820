@@ -24,7 +24,7 @@ import {
   listAllowedMcpToolsForUser,
   searchMcpToolsForUser,
 } from './mcp-routes';
-import { checkAsistenteDailyQuota } from './rate-limit';
+import { checkAsistenteDailyQuota, getRateLimitConfig } from './rate-limit';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
 
@@ -1005,7 +1005,10 @@ export function registerAsistenteRoutes(
       const configured = Boolean(c.env.GEMINI_API_KEY?.trim());
       const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
       const allowedTools = listAllowedMcpToolsForUser(eff.roles, eff.permisos);
-      const personalized = await buildPersonalizedUserContext(c.env.DB, user, eff.roles);
+      const [personalized, rlCfg] = await Promise.all([
+        buildPersonalizedUserContext(c.env.DB, user, eff.roles),
+        getRateLimitConfig(c.env.DB),
+      ]);
       return c.json({
         configured,
         model: c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
@@ -1015,6 +1018,7 @@ export function registerAsistenteRoutes(
         allowedActionsCount: allowedTools.length,
         canUseChat: eff.permisos.has('asistente:usar'),
         canUploadImages: eff.permisos.has('asistente:subir_imagenes'),
+        debugTools: Boolean(rlCfg.assistantDebugTools && eff.roles.includes('ADMIN')),
         profileSummary: personalized.summaryBadges,
       });
     },
@@ -1210,11 +1214,8 @@ export function registerAsistenteRoutes(
     const allowedCount = listAllowedMcpToolsForUser(eff.roles, eff.permisos).length;
     const isReadOnly = eff.roles.length === 1 && eff.roles[0] === 'AUDITORIA';
 
-    const requestedModel = parsed.data.model?.trim();
-    const model =
-      requestedModel && MODEL_ID_REGEX.test(requestedModel)
-        ? requestedModel
-        : c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+    // El modelo siempre es el configurado por el Administrador en el servidor (.env / Avanzado)
+    const model = c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
     // Resolver o crear conversación persistente para el usuario
     const lastUserMsg =

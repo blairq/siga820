@@ -23,6 +23,7 @@ export interface RateLimitConfig {
   authMaxRequests: number;
   asistenteMaxRequests: number;
   asistenteDailyLimitPerUser: number;
+  assistantDebugTools?: boolean;
 }
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
@@ -32,6 +33,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
   authMaxRequests: 40,
   asistenteMaxRequests: 15,
   asistenteDailyLimitPerUser: 80,
+  assistantDebugTools: false,
 };
 
 const rateLimitConfigSchema = z.object({
@@ -41,6 +43,7 @@ const rateLimitConfigSchema = z.object({
   authMaxRequests: z.coerce.number().int().min(5).max(1000),
   asistenteMaxRequests: z.coerce.number().int().min(1).max(300),
   asistenteDailyLimitPerUser: z.coerce.number().int().min(1).max(5000),
+  assistantDebugTools: z.boolean().optional().default(false),
 });
 
 interface BucketEntry {

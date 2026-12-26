@@ -21,6 +21,7 @@ interface RateLimitConfig {
   authMaxRequests: number;
   asistenteMaxRequests: number;
   asistenteDailyLimitPerUser: number;
+  assistantDebugTools?: boolean;
 }
 
 interface RateLimitResponse {
@@ -77,7 +78,8 @@ export function AdminAvanzadoView({ notify }: Props) {
         },
       );
       setRl(res.config);
-      notify('Configuración de Rate Limit guardada y aplicada en vivo.', 'success');
+      window.dispatchEvent(new Event('siga820:gemini-config-changed'));
+      notify('Configuración de seguridad y opciones avanzadas guardada.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Error guardando Rate Limit', 'error');
     } finally {
@@ -296,6 +298,26 @@ export function AdminAvanzadoView({ notify }: Props) {
                 </span>
               </label>
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
+              <div>
+                <p className="text-xs font-bold text-[var(--text)]">
+                  Modo DEBUG del Asistente (trazas de herramientas)
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Desactivado por defecto en producción. Si lo prendés, solo el Administrador verá
+                  qué herramientas internas ejecutó el asistente debajo de cada respuesta.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(rl.assistantDebugTools)}
+                onChange={(e) =>
+                  setRl((prev) => ({ ...prev, assistantDebugTools: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#0D9488]"
+              />
+            </label>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {defaults && (
