@@ -861,6 +861,20 @@ export function registerAbmRoutes(
     equipamiento: z.string().trim().max(300).nullable().optional(),
     observaciones: z.string().trim().max(400).nullable().optional(),
     activa: z.boolean().optional().default(true),
+    gridX: z.coerce.number().int().min(0).max(20).optional().default(0),
+    gridY: z.coerce.number().int().min(0).max(10).optional().default(0),
+    gridZ: z.coerce.number().int().min(0).max(20).optional().default(0),
+    spanX: z.coerce.number().int().min(1).max(4).optional().default(1),
+    spanZ: z.coerce.number().int().min(1).max(4).optional().default(1),
+  });
+
+  const aulaPosicionSchema = z.object({
+    gridX: z.coerce.number().int().min(0).max(20),
+    gridY: z.coerce.number().int().min(0).max(10),
+    gridZ: z.coerce.number().int().min(0).max(20),
+    spanX: z.coerce.number().int().min(1).max(4).optional(),
+    spanZ: z.coerce.number().int().min(1).max(4).optional(),
+    piso: z.string().trim().min(1).max(60).optional(),
   });
 
   async function ensureAulasTableAndSeed(db: D1Database): Promise<void> {
@@ -879,31 +893,48 @@ export function registerAbmRoutes(
           equipamiento TEXT,
           observaciones TEXT,
           activa INTEGER NOT NULL DEFAULT 1 CHECK (activa IN (0, 1)),
+          grid_x INTEGER NOT NULL DEFAULT 0,
+          grid_y INTEGER NOT NULL DEFAULT 0,
+          grid_z INTEGER NOT NULL DEFAULT 0,
+          span_x INTEGER NOT NULL DEFAULT 1,
+          span_z INTEGER NOT NULL DEFAULT 1,
           created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
           updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         )`,
       )
       .run();
 
+    // Idempotente para bases existentes creadas antes de 0012
+    for (const col of [
+      'ALTER TABLE aulas ADD COLUMN grid_x INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE aulas ADD COLUMN grid_y INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE aulas ADD COLUMN grid_z INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE aulas ADD COLUMN span_x INTEGER NOT NULL DEFAULT 1',
+      'ALTER TABLE aulas ADD COLUMN span_z INTEGER NOT NULL DEFAULT 1',
+    ]) {
+      await db.prepare(col).run().catch(() => {});
+    }
+
     const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM aulas`).first<{ c: number }>();
     if (Number(cnt?.c ?? 0) > 0) return;
 
     const defaults = [
-      ['A-101', 'Aula 101', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, proyector'],
-      ['A-102', 'Aula 102', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, TV 55"'],
-      ['LAB-INF', 'Laboratorio de Informática', 'Sede Central', '1° Piso', 'LABORATORIO', 28, '28 PCs, proyector, red LAN'],
-      ['TAL-MM', 'Taller de Multimedios y Audio', 'Sede Central', '1° Piso', 'TALLER', 24, 'Islas de edición, consola de audio'],
-      ['TAL-CONF', 'Taller de Indumentaria y Confección', 'Sede Central', 'Planta Baja', 'TALLER', 22, 'Máquinas industriales, mesas de corte'],
-      ['A-VIRTUAL', 'Aula Virtual Institucional', 'Campus Virtual', 'Online', 'VIRTUAL', 100, 'Google Meet / Classroom'],
+      ['A-101', 'Aula 101', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, proyector', 0, 0, 0, 1, 1],
+      ['A-102', 'Aula 102', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, TV 55"', 2, 0, 0, 1, 1],
+      ['TAL-CONF', 'Taller de Indumentaria', 'Sede Central', 'Planta Baja', 'TALLER', 22, 'Máquinas industriales, mesas de corte', 0, 0, 2, 2, 1],
+      ['LAB-INF', 'Laboratorio de Informática', 'Sede Central', '1° Piso', 'LABORATORIO', 28, '28 PCs, proyector, red LAN', 0, 1, 0, 2, 1],
+      ['TAL-MM', 'Taller de Multimedios', 'Sede Central', '1° Piso', 'TALLER', 24, 'Islas de edición, consola de audio', 2, 1, 1, 1, 2],
+      ['A-VIRTUAL', 'Aula Virtual Institucional', 'Campus Virtual', 'Online', 'VIRTUAL', 100, 'Google Meet / Classroom', 3, 2, 0, 1, 1],
     ] as const;
 
-    for (const [codigo, nombre, edificio, piso, tipo, capacidad, equipamiento] of defaults) {
+    for (const [codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, gx, gy, gz, sx, sz] of defaults) {
       await db
         .prepare(
-          `INSERT OR IGNORE INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, activa)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+          `INSERT OR IGNORE INTO aulas
+           (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, activa, grid_x, grid_y, grid_z, span_x, span_z)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
         )
-        .bind(codigo, nombre, edificio, piso, tipo, capacidad, equipamiento)
+        .bind(codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, gx, gy, gz, sx, sz)
         .run();
     }
   }
@@ -911,9 +942,10 @@ export function registerAbmRoutes(
   app.get('/api/aulas', requireAuth(), async (c) => {
     await ensureAulasTableAndSeed(c.env.DB);
     const { results } = await c.env.DB.prepare(
-      `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa
+      `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa,
+              grid_x, grid_y, grid_z, span_x, span_z
        FROM aulas
-       ORDER BY activa DESC, edificio ASC, piso ASC, nombre ASC`,
+       ORDER BY activa DESC, edificio ASC, grid_y ASC, piso ASC, nombre ASC`,
     ).all();
 
     return c.json({
@@ -928,6 +960,11 @@ export function registerAbmRoutes(
         equipamiento: r.equipamiento ? String(r.equipamiento) : null,
         observaciones: r.observaciones ? String(r.observaciones) : null,
         activa: r.activa === 1,
+        gridX: Number(r.grid_x ?? 0),
+        gridY: Number(r.grid_y ?? 0),
+        gridZ: Number(r.grid_z ?? 0),
+        spanX: Number(r.span_x ?? 1),
+        spanZ: Number(r.span_z ?? 1),
         etiqueta: `${r.nombre} · ${r.edificio} (${r.piso})`,
       })),
     });
@@ -950,8 +987,8 @@ export function registerAbmRoutes(
       if (dup) return c.json({ error: `Ya existe un aula con código "${d.codigo}".` }, 409);
 
       const ins = await c.env.DB.prepare(
-        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa, grid_x, grid_y, grid_z, span_x, span_z)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           d.codigo,
@@ -963,6 +1000,11 @@ export function registerAbmRoutes(
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
+          d.gridX,
+          d.gridY,
+          d.gridZ,
+          d.spanX,
+          d.spanZ,
         )
         .run();
       const newId = Number(ins.meta.last_row_id);
@@ -992,6 +1034,7 @@ export function registerAbmRoutes(
         `UPDATE aulas
          SET codigo = ?, nombre = ?, edificio = ?, piso = ?, tipo = ?, capacidad = ?,
              equipamiento = ?, observaciones = ?, activa = ?,
+             grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?`,
       )
@@ -1005,6 +1048,11 @@ export function registerAbmRoutes(
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
+          d.gridX,
+          d.gridY,
+          d.gridZ,
+          d.spanX,
+          d.spanZ,
           id,
         )
         .run();
@@ -1015,6 +1063,50 @@ export function registerAbmRoutes(
         detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso },
       });
       return c.json({ ok: true, id });
+    },
+  );
+
+  app.patch(
+    '/api/aulas/:id/posicion',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureAulasTableAndSeed(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      const body = await c.req.json().catch(() => null);
+      const parsed = aulaPosicionSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Coordenadas 3D inválidas.', detalles: parsed.error.flatten() }, 400);
+      }
+      const existing = await c.env.DB.prepare(
+        `SELECT id, edificio, span_x, span_z FROM aulas WHERE id = ? LIMIT 1`,
+      )
+        .bind(id)
+        .first<{ id: number; edificio: string; span_x: number; span_z: number }>();
+      if (!existing) return c.json({ error: 'Aula no encontrada.' }, 404);
+
+      const d = parsed.data;
+      const sx = d.spanX ?? existing.span_x ?? 1;
+      const sz = d.spanZ ?? existing.span_z ?? 1;
+      const pisoLabel =
+        d.piso ?? (d.gridY === 0 ? 'Planta Baja' : `${d.gridY}° Piso`);
+
+      await c.env.DB.prepare(
+        `UPDATE aulas
+         SET grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?, piso = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(d.gridX, d.gridY, d.gridZ, sx, sz, pisoLabel, id)
+        .run();
+
+      await writeAudit(c, {
+        accion: 'MOVER_AULA_VOXEL_3D',
+        entidad: 'aulas',
+        entidadId: id,
+        detalle: { gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel },
+      });
+
+      return c.json({ ok: true, id, gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel });
     },
   );
 

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
+  Box,
   Building2,
   Edit3,
   Layers,
@@ -8,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Table2,
   Trash2,
   UserPlus,
   X,
@@ -17,6 +19,9 @@ import { navigateHash, useHashRoute } from '../lib/hash-router';
 import { HorarioBloqueInput, HorarioCalendarPicker } from './HorarioCalendarPicker';
 import { CalendarioCatedrasCapasView } from './CalendarioCatedrasCapasView';
 import { SearchableSelect } from './SearchableSelect';
+import type { VoxelAula } from './AulasVoxel3DView';
+
+const AulasVoxel3DView = lazy(() => import('./AulasVoxel3DView'));
 
 interface CatedraAdminRow {
   id: number;
@@ -47,19 +52,7 @@ interface Props {
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-interface AulaRow {
-  id: number;
-  codigo: string;
-  nombre: string;
-  edificio: string;
-  piso: string;
-  tipo: 'AULA' | 'LABORATORIO' | 'TALLER' | 'AUDITORIO' | 'VIRTUAL' | 'OTRO';
-  capacidad: number | null;
-  equipamiento: string | null;
-  observaciones: string | null;
-  activa: boolean;
-  etiqueta: string;
-}
+type AulaRow = VoxelAula;
 
 export function CatedrasAbmView({ canEdit, notify }: Props) {
   const hashRoute = useHashRoute();
@@ -69,6 +62,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
     if (seg === 'aulas') return 'aulas';
     return 'listado';
   });
+  const [aulasViewMode, setAulasViewMode] = useState<'voxel' | 'tabla'>('voxel');
   const [catedras, setCatedras] = useState<CatedraAdminRow[]>([]);
   const [aulas, setAulas] = useState<AulaRow[]>([]);
   const [planes, setPlanes] = useState<PlanResumen[]>([]);
@@ -88,6 +82,11 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const [aEquipamiento, setAEquipamiento] = useState('');
   const [aObs, setAObs] = useState('');
   const [aActiva, setAActiva] = useState(true);
+  const [aGridX, setAGridX] = useState(0);
+  const [aGridY, setAGridY] = useState(0);
+  const [aGridZ, setAGridZ] = useState(0);
+  const [aSpanX, setASpanX] = useState(1);
+  const [aSpanZ, setASpanZ] = useState(1);
   const [savingAula, setSavingAula] = useState(false);
 
   const setSubTab = (next: 'listado' | 'calendario' | 'aulas') => {
@@ -387,122 +386,214 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
       {subTab === 'calendario' ? (
         <CalendarioCatedrasCapasView notify={notify} />
       ) : subTab === 'aulas' ? (
-        <div className="siga-card space-y-4 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-4">
+          <div className="siga-card flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
               <h3 className="font-display text-lg font-bold">
-                Catálogo de Aulas, Edificios y Pisos ({aulas.length})
+                Aulas, Edificios y Pisos ({aulas.length})
               </h3>
               <p className="text-xs text-[var(--text-muted)]">
-                Definí edificios, pisos, capacidad y equipamiento. Las aulas activas aparecen al armar horarios de cátedras.
+                Ubicá espacialmente las aulas en 3D (snap en grilla por piso) o administralas en tabla.
               </p>
             </div>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => {
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAulasViewMode('voxel')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                    aulasViewMode === 'voxel'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Box className="h-3.5 w-3.5" /> Voxel 3D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAulasViewMode('tabla')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                    aulasViewMode === 'tabla'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Table2 className="h-3.5 w-3.5" /> Tabla
+                </button>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingAulaId(null);
+                    setACodigo('');
+                    setANombre('');
+                    setAEdificio('Sede Central');
+                    setAPiso('Planta Baja');
+                    setATipo('AULA');
+                    setACapacidad('35');
+                    setAEquipamiento('');
+                    setAObs('');
+                    setAActiva(true);
+                    setAGridX(0);
+                    setAGridY(0);
+                    setAGridZ(0);
+                    setASpanX(1);
+                    setASpanZ(1);
+                    setAulaModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+                >
+                  <Plus className="h-4 w-4" /> Nueva Aula
+                </button>
+              )}
+            </div>
+          </div>
+
+          {aulasViewMode === 'voxel' ? (
+            <Suspense
+              fallback={
+                <div className="siga-card flex items-center justify-center py-20 text-xs text-[var(--text-muted)]">
+                  <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+                  Cargando escena Voxel 3D (Three.js)...
+                </div>
+              }
+            >
+              <AulasVoxel3DView
+                aulas={aulas}
+                canEdit={canEdit}
+                onUpdated={load}
+                notify={notify}
+                onEditAula={(a) => {
+                  setEditingAulaId(a.id);
+                  setACodigo(a.codigo);
+                  setANombre(a.nombre);
+                  setAEdificio(a.edificio);
+                  setAPiso(a.piso);
+                  setATipo(a.tipo);
+                  setACapacidad(a.capacidad ? String(a.capacidad) : '');
+                  setAEquipamiento(a.equipamiento ?? '');
+                  setAObs(a.observaciones ?? '');
+                  setAActiva(a.activa);
+                  setAGridX(a.gridX);
+                  setAGridY(a.gridY);
+                  setAGridZ(a.gridZ);
+                  setASpanX(a.spanX);
+                  setASpanZ(a.spanZ);
+                  setAulaModalOpen(true);
+                }}
+                onNewAulaAt={(pos) => {
                   setEditingAulaId(null);
                   setACodigo('');
                   setANombre('');
-                  setAEdificio('Sede Central');
-                  setAPiso('Planta Baja');
+                  setAEdificio(pos.edificio);
+                  setAPiso(pos.piso);
                   setATipo('AULA');
                   setACapacidad('35');
                   setAEquipamiento('');
                   setAObs('');
                   setAActiva(true);
+                  setAGridX(pos.gridX);
+                  setAGridY(pos.gridY);
+                  setAGridZ(pos.gridZ);
+                  setASpanX(1);
+                  setASpanZ(1);
                   setAulaModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
-              >
-                <Plus className="h-4 w-4" /> Nueva Aula
-              </button>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                  <th className="py-2 pr-3">Código</th>
-                  <th className="py-2 pr-3">Aula</th>
-                  <th className="py-2 pr-3">Edificio</th>
-                  <th className="py-2 pr-3">Piso</th>
-                  <th className="py-2 pr-3">Tipo</th>
-                  <th className="py-2 pr-3">Cap.</th>
-                  <th className="py-2 pr-3">Equipamiento</th>
-                  {canEdit && <th className="py-2 text-right">Acciones</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]/60">
-                {aulas.map((a) => (
-                  <tr key={a.id} className={a.activa ? '' : 'opacity-55'}>
-                    <td className="py-2.5 pr-3 font-mono font-bold text-[var(--accent)]">{a.codigo}</td>
-                    <td className="py-2.5 pr-3 font-semibold">
-                      {a.nombre}
-                      {!a.activa && (
-                        <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold text-rose-600">
-                          Inactiva
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-3">{a.edificio}</td>
-                    <td className="py-2.5 pr-3 font-medium">{a.piso}</td>
-                    <td className="py-2.5 pr-3">
-                      <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold">
-                        {a.tipo}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">{a.capacidad ?? '—'}</td>
-                    <td className="py-2.5 pr-3 text-[var(--text-muted)]">{a.equipamiento || '—'}</td>
-                    {canEdit && (
-                      <td className="py-2.5 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingAulaId(a.id);
-                              setACodigo(a.codigo);
-                              setANombre(a.nombre);
-                              setAEdificio(a.edificio);
-                              setAPiso(a.piso);
-                              setATipo(a.tipo);
-                              setACapacidad(a.capacidad ? String(a.capacidad) : '');
-                              setAEquipamiento(a.equipamiento ?? '');
-                              setAObs(a.observaciones ?? '');
-                              setAActiva(a.activa);
-                              setAulaModalOpen(true);
-                            }}
-                            className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
-                            aria-label="Editar aula"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              if (!window.confirm(`¿Eliminar el aula "${a.nombre}" (${a.codigo})?`)) return;
-                              try {
-                                await apiFetch(`/api/aulas/${a.id}`, { method: 'DELETE' });
-                                notify('Aula eliminada.', 'info');
-                                await load();
-                              } catch (err) {
-                                notify(err instanceof Error ? err.message : 'Error eliminando aula', 'error');
-                              }
-                            }}
-                            className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
-                            aria-label="Eliminar aula"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              />
+            </Suspense>
+          ) : (
+            <div className="siga-card p-5">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <th className="py-2 pr-3">Código</th>
+                      <th className="py-2 pr-3">Aula</th>
+                      <th className="py-2 pr-3">Edificio</th>
+                      <th className="py-2 pr-3">Piso</th>
+                      <th className="py-2 pr-3">Tipo</th>
+                      <th className="py-2 pr-3">Cap.</th>
+                      <th className="py-2 pr-3">Equipamiento</th>
+                      {canEdit && <th className="py-2 text-right">Acciones</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]/60">
+                    {aulas.map((a) => (
+                      <tr key={a.id} className={a.activa ? '' : 'opacity-55'}>
+                        <td className="py-2.5 pr-3 font-mono font-bold text-[var(--accent)]">{a.codigo}</td>
+                        <td className="py-2.5 pr-3 font-semibold">
+                          {a.nombre}
+                          {!a.activa && (
+                            <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold text-rose-600">
+                              Inactiva
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3">{a.edificio}</td>
+                        <td className="py-2.5 pr-3 font-medium">{a.piso}</td>
+                        <td className="py-2.5 pr-3">
+                          <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold">
+                            {a.tipo}
+                          </span>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono">{a.capacidad ?? '—'}</td>
+                        <td className="py-2.5 pr-3 text-[var(--text-muted)]">{a.equipamiento || '—'}</td>
+                        {canEdit && (
+                          <td className="py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingAulaId(a.id);
+                                  setACodigo(a.codigo);
+                                  setANombre(a.nombre);
+                                  setAEdificio(a.edificio);
+                                  setAPiso(a.piso);
+                                  setATipo(a.tipo);
+                                  setACapacidad(a.capacidad ? String(a.capacidad) : '');
+                                  setAEquipamiento(a.equipamiento ?? '');
+                                  setAObs(a.observaciones ?? '');
+                                  setAActiva(a.activa);
+                                  setAGridX(a.gridX);
+                                  setAGridY(a.gridY);
+                                  setAGridZ(a.gridZ);
+                                  setASpanX(a.spanX);
+                                  setASpanZ(a.spanZ);
+                                  setAulaModalOpen(true);
+                                }}
+                                className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                                aria-label="Editar aula"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`¿Eliminar el aula "${a.nombre}" (${a.codigo})?`)) return;
+                                  try {
+                                    await apiFetch(`/api/aulas/${a.id}`, { method: 'DELETE' });
+                                    notify('Aula eliminada.', 'info');
+                                    await load();
+                                  } catch (err) {
+                                    notify(err instanceof Error ? err.message : 'Error eliminando aula', 'error');
+                                  }
+                                }}
+                                className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                                aria-label="Eliminar aula"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="siga-card divide-y divide-[var(--border)] overflow-hidden">
@@ -801,6 +892,11 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   equipamiento: aEquipamiento.trim() || null,
                   observaciones: aObs.trim() || null,
                   activa: aActiva,
+                  gridX: aGridX,
+                  gridY: aGridY,
+                  gridZ: aGridZ,
+                  spanX: aSpanX,
+                  spanZ: aSpanZ,
                 };
                 if (editingAulaId) {
                   await apiFetch(`/api/aulas/${editingAulaId}`, {
