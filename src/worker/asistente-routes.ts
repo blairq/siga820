@@ -574,8 +574,8 @@ export const AVAILABLE_GEMINI_MODELS = [
 ] as const;
 
 const imageAttachmentSchema = z.object({
-  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-  dataBase64: z.string().min(16).max(5_600_000), // ~4 MB binarios máx
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']),
+  dataBase64: z.string().min(16).max(7_000_000), // ~5 MB binarios máx (imágenes o PDF escaneado)
   name: z.string().trim().max(120).optional(),
 });
 
@@ -601,12 +601,19 @@ function validateImageBase64Magic(mimeType: string, rawB64: string): { ok: boole
     return { ok: false, error: 'Imagen en formato base64 inválido.' };
   }
   const approxBytes = Math.floor((clean.length * 3) / 4);
-  if (approxBytes > 4 * 1024 * 1024) {
-    return { ok: false, error: 'La imagen supera el límite máximo de 4 MB.' };
+  const maxBytes = mimeType === 'application/pdf' ? 5 * 1024 * 1024 : 4 * 1024 * 1024;
+  if (approxBytes > maxBytes) {
+    return {
+      ok: false,
+      error: `El archivo supera el límite máximo de ${mimeType === 'application/pdf' ? '5' : '4'} MB.`,
+    };
   }
   try {
     const head = atob(clean.slice(0, 24));
     const b = Array.from(head, (ch) => ch.charCodeAt(0));
+    if (mimeType === 'application/pdf' && !(b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d)) {
+      return { ok: false, error: 'El archivo no tiene firma binaria PDF (%PDF-) válida.' };
+    }
     if (mimeType === 'image/png' && !(b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)) {
       return { ok: false, error: 'El archivo no tiene firma binaria PNG válida.' };
     }

@@ -39,7 +39,7 @@ interface AsistenteStatus {
 
 interface ImageAttachment {
   name: string;
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
   dataBase64: string;
   previewUrl: string;
 }
@@ -874,11 +874,18 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="h-16 w-full rounded-lg object-cover"
-                />
+                {att.mimeType === 'application/pdf' ? (
+                  <div className="flex h-16 w-full flex-col items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300">
+                    <FileText className="h-6 w-6" />
+                    <span className="mt-0.5 text-[10px] font-extrabold uppercase">PDF</span>
+                  </div>
+                ) : (
+                  <img
+                    src={att.previewUrl}
+                    alt={att.name}
+                    className="h-16 w-full rounded-lg object-cover"
+                  />
+                )}
                 <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-[var(--text-muted)]">
                   {att.name}
                 </span>

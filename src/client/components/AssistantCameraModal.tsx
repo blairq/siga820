@@ -15,7 +15,7 @@ import { apiFetch } from '../lib/api';
 
 export interface CapturedImagePayload {
   name: string;
-  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
   dataBase64: string;
   previewUrl: string;
 }
@@ -155,7 +155,7 @@ export function AssistantCameraModal({ onCaptured, onClose }: Props) {
       try {
         const res = await apiFetch<{
           status: 'WAITING' | 'UPLOADED' | 'EXPIRED';
-          mimeType?: 'image/png' | 'image/jpeg' | 'image/webp';
+          mimeType?: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf';
           name?: string;
           dataBase64?: string;
         }>(`/api/asistente/scan-session/${encodeURIComponent(qrToken)}`);
@@ -163,10 +163,13 @@ export function AssistantCameraModal({ onCaptured, onClose }: Props) {
         if (res.status === 'UPLOADED' && res.dataBase64 && res.mimeType) {
           window.clearInterval(timer);
           onCaptured({
-            name: res.name || 'escaneo-movil.jpg',
+            name: res.name || (res.mimeType === 'application/pdf' ? 'escaneo-siga.pdf' : 'escaneo-movil.jpg'),
             mimeType: res.mimeType,
             dataBase64: res.dataBase64,
-            previewUrl: `data:${res.mimeType};base64,${res.dataBase64}`,
+            previewUrl:
+              res.mimeType === 'application/pdf'
+                ? ''
+                : `data:${res.mimeType};base64,${res.dataBase64}`,
           });
           onClose();
         } else if (res.status === 'EXPIRED') {
