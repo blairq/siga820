@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -961,9 +962,17 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
       )}
 
       {/* Modal: Cargar nueva calificación (append-only) */}
-      {gradeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <form onSubmit={handleSaveGrade} className="siga-card w-full max-w-md space-y-4 p-6">
+      {gradeTarget &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            onClick={() => setGradeTarget(null)}
+          >
+            <form
+              onSubmit={handleSaveGrade}
+              onClick={(e) => e.stopPropagation()}
+              className="siga-card max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto p-6"
+            >
             <div>
               <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
                 Nuevo registro append-only
@@ -1049,14 +1058,22 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                 {savingGrade ? 'Guardando...' : 'Registrar nota'}
               </button>
             </div>
-          </form>
-        </div>
-      )}
+            </form>
+          </div>,
+          document.body,
+        )}
 
       {/* Modal: Historial append-only */}
-      {historyTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="siga-card w-full max-w-lg space-y-4 p-6">
+      {historyTarget &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+            onClick={() => setHistoryTarget(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="siga-card max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto p-6"
+            >
             <div className="flex items-start justify-between">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
@@ -1096,9 +1113,10 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                 ))
               )}
             </div>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
