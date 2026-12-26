@@ -55,6 +55,11 @@ interface DownloadFileCard {
   downloadUrl: string;
 }
 
+interface QuickReplyOption {
+  label: string;
+  respuesta: string;
+}
+
 interface ChatTraceItem {
   tool: string;
   summary: string;
@@ -95,13 +100,56 @@ function formatConvDate(iso: string): string {
   }
 }
 
+function inferQuickRepliesFromText(text: string): QuickReplyOption[] {
+  const lower = text.toLowerCase();
+  const hasQuestion = text.includes('?');
+  if (!hasQuestion) return [];
+
+  // Pregunta de formato de exportación (Excel / CSV / Word / PDF)
+  const asksFormat =
+    /(formato|excel|xlsx|csv|word|pdf)/i.test(text) &&
+    ((lower.includes('excel') && lower.includes('pdf')) ||
+      (lower.includes('csv') && lower.includes('word')));
+  if (asksFormat) {
+    const asksTable = /tabla|resumen en pantalla/i.test(text);
+    const opts: QuickReplyOption[] = [
+      {
+        label: asksTable ? 'Excel (.xlsx) + tabla' : 'Excel (.xlsx)',
+        respuesta: asksTable
+          ? 'En Excel (.xlsx) y mostrame además un resumen en tabla en pantalla.'
+          : 'En formato Excel (.xlsx) por favor.',
+      },
+      {
+        label: 'Solo Excel (.xlsx)',
+        respuesta: 'Solo en formato Excel (.xlsx), sin tabla en pantalla.',
+      },
+      { label: 'PDF (.pdf)', respuesta: 'En formato PDF (.pdf) por favor.' },
+      { label: 'Word (.doc)', respuesta: 'En formato Word (.doc) por favor.' },
+      { label: 'CSV (.csv)', respuesta: 'En formato CSV (.csv) por favor.' },
+    ];
+    return asksTable ? opts : opts.filter((o) => o.label !== 'Solo Excel (.xlsx)');
+  }
+
+  // Pregunta de confirmación Sí / No
+  if (/¿(querés|deseás|confirmás|te gustaría|lo genero|procedo)/i.test(text)) {
+    return [
+      { label: 'Sí, dale', respuesta: 'Sí, por favor hacelo.' },
+      { label: 'No, gracias', respuesta: 'No, por ahora no hace falta.' },
+    ];
+  }
+
+  return [];
+}
+
 function extractInteractiveBlocks(raw: string): {
   cleanText: string;
   guides: InteractiveGuide[];
   files: DownloadFileCard[];
+  quickReplies: QuickReplyOption[];
 } {
   const guides: InteractiveGuide[] = [];
   const files: DownloadFileCard[] = [];
+  const quickReplies: QuickReplyOption[] = [];
 
   let cleanText = raw.replace(/```siga-guia\s*([\s\S]*?)```/gi, (_match, jsonBody: string) => {
     try {
@@ -151,7 +199,36 @@ function extractInteractiveBlocks(raw: string): {
     return _match;
   });
 
-  return { cleanText: cleanText.trim(), guides, files };
+  cleanText = cleanText.replace(/```siga-opciones\s*([\s\S]*?)```/gi, (_match, jsonBody: string) => {
+    try {
+      const parsed = JSON.parse(jsonBody.trim()) as {
+        opciones?: Array<{ label?: string; respuesta?: string }>;
+      };
+      if (parsed && Array.isArray(parsed.opciones)) {
+        for (const o of parsed.opciones) {
+          if (o && typeof o.label === 'string' && o.label.trim()) {
+            quickReplies.push({
+              label: o.label.trim(),
+              respuesta:
+                typeof o.respuesta === 'string' && o.respuesta.trim()
+                  ? o.respuesta.trim()
+                  : o.label.trim(),
+            });
+          }
+        }
+        return '';
+      }
+    } catch {
+      // Dejar intacto
+    }
+    return _match;
+  });
+
+  const trimmed = cleanText.trim();
+  const finalReplies =
+    quickReplies.length > 0 ? quickReplies : inferQuickRepliesFromText(trimmed);
+
+  return { cleanText: trimmed, guides, files, quickReplies: finalReplies };
 }
 
 function formatBadgeLabel(fmt: string): { label: string; colorClass: string; isSheet: boolean } {
@@ -511,11 +588,12 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
           </div>
         </div>
       ) : (
-        messages.map((m) => {
+        messages.map((m, mIdx) => {
+          const isLastMessage = mIdx === messages.length - 1;
           const parsed =
             m.role === 'model'
               ? extractInteractiveBlocks(m.text)
-              : { cleanText: m.text, guides: [], files: [] };
+              : { cleanText: m.text, guides: [], files: [], quickReplies: [] };
           return (
             <div
               key={m.id}
@@ -626,6 +704,26 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
                   </ol>
                 </div>
               ))}
+
+              {/* Botones de respuesta rápida clicables (solo en el último mensaje del asistente) */}
+              {m.role === 'model' &&
+                isLastMessage &&
+                !sending &&
+                parsed.quickReplies.length > 0 && (
+                  <div className="mt-2 flex max-w-[94%] flex-wrap gap-1.5">
+                    {parsed.quickReplies.map((opt, oIdx) => (
+                      <button
+                        key={oIdx}
+                        type="button"
+                        onClick={() => void sendMessage(opt.respuesta)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[var(--accent)]/45 bg-[var(--surface)] px-3 py-1.5 text-xs font-bold text-[#0F2744] shadow-xs transition hover:border-[var(--accent)] hover:bg-[#0F2744] hover:text-white dark:text-teal-200 dark:hover:bg-[#0D9488] dark:hover:text-white"
+                      >
+                        <span>{opt.label}</span>
+                        <ArrowRight className="h-3 w-3 opacity-75" />
+                      </button>
+                    ))}
+                  </div>
+                )}
 
               {/* Trazas internas SOLO si el Administrador activó el Modo DEBUG en #/avanzado */}
               {status.debugTools && m.trace && m.trace.length > 0 && (
