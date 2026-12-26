@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   Calendar as CalendarIcon,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -80,6 +82,40 @@ const MESES = [
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 
+interface AulaConflict {
+  key: string;
+  diaSemana: number;
+  diaNombre: string;
+  aula: string;
+  overlapStart: string;
+  overlapEnd: string;
+  a: MaestroBloque;
+  b: MaestroBloque;
+}
+
+function toMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map((x) => Number.parseInt(x, 10));
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+}
+
+function fromMinutes(total: number): string {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function cuatrimestresOverlap(c1: string, c2: string): boolean {
+  const a = (c1 || 'ANUAL').toUpperCase();
+  const b = (c2 || 'ANUAL').toUpperCase();
+  if (a === 'ANUAL' || b === 'ANUAL') return true;
+  return a === b;
+}
+
+function bloqueKey(b: MaestroBloque): string {
+  return `${b.catedraId}:${b.diaSemana}:${b.horaInicio}:${b.horaFin}`;
+}
+
 export function CalendarioCatedrasCapasView({ notify }: Props) {
   const [bloques, setBloques] = useState<MaestroBloque[]>([]);
   const [eventos, setEventos] = useState<MaestroEvento[]>([]);
@@ -91,6 +127,7 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
   const [activeAnios, setActiveAnios] = useState<Set<number>>(new Set([1, 2, 3]));
   const [showEventos, setShowEventos] = useState(true);
   const [aulaFilter, setAulaFilter] = useState('');
+  const [onlyConflicts, setOnlyConflicts] = useState(false);
 
   // Vista: semanal | mensual | anual
   const [vista, setVista] = useState<'semanal' | 'mensual' | 'anual'>('semanal');
@@ -141,15 +178,72 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
     [bloques],
   );
 
+  // Detectar conflictos de superposición en la misma aula y día (sobre todos los bloques visibles por capa)
+  const { conflicts, conflictBloqueKeys, conflictsByBloque } = useMemo(() => {
+    const base = bloques.filter(
+      (b) =>
+        activePlans.has(b.planId) &&
+        activeAnios.has(b.materiaAnio) &&
+        (!aulaFilter || b.aula === aulaFilter),
+    );
+    const list: AulaConflict[] = [];
+    const keys = new Set<string>();
+    const byBloque = new Map<string, AulaConflict[]>();
+
+    for (let i = 0; i < base.length; i++) {
+      const a = base[i];
+      const aulaA = (a.aula ?? '').trim();
+      if (!aulaA) continue;
+      const startA = toMinutes(a.horaInicio);
+      const endA = toMinutes(a.horaFin);
+
+      for (let j = i + 1; j < base.length; j++) {
+        const b = base[j];
+        if (a.diaSemana !== b.diaSemana) continue;
+        if (a.catedraId === b.catedraId) continue;
+        const aulaB = (b.aula ?? '').trim();
+        if (!aulaB || aulaA.toLowerCase() !== aulaB.toLowerCase()) continue;
+        if (!cuatrimestresOverlap(a.cuatrimestre, b.cuatrimestre)) continue;
+
+        const startB = toMinutes(b.horaInicio);
+        const endB = toMinutes(b.horaFin);
+        if (startA < endB && startB < endA) {
+          const ovStart = fromMinutes(Math.max(startA, startB));
+          const ovEnd = fromMinutes(Math.min(endA, endB));
+          const kA = bloqueKey(a);
+          const kB = bloqueKey(b);
+          const conflict: AulaConflict = {
+            key: `${kA}|${kB}`,
+            diaSemana: a.diaSemana,
+            diaNombre: DIAS.find((d) => d.num === a.diaSemana)?.nombre ?? a.diaNombre,
+            aula: aulaA,
+            overlapStart: ovStart,
+            overlapEnd: ovEnd,
+            a,
+            b,
+          };
+          list.push(conflict);
+          keys.add(kA);
+          keys.add(kB);
+          byBloque.set(kA, [...(byBloque.get(kA) ?? []), conflict]);
+          byBloque.set(kB, [...(byBloque.get(kB) ?? []), conflict]);
+        }
+      }
+    }
+
+    return { conflicts: list, conflictBloqueKeys: keys, conflictsByBloque: byBloque };
+  }, [bloques, activePlans, activeAnios, aulaFilter]);
+
   const filteredBloques = useMemo(
     () =>
       bloques.filter(
         (b) =>
           activePlans.has(b.planId) &&
           activeAnios.has(b.materiaAnio) &&
-          (!aulaFilter || b.aula === aulaFilter),
+          (!aulaFilter || b.aula === aulaFilter) &&
+          (!onlyConflicts || conflictBloqueKeys.has(bloqueKey(b))),
       ),
-    [bloques, activePlans, activeAnios, aulaFilter],
+    [bloques, activePlans, activeAnios, aulaFilter, onlyConflicts, conflictBloqueKeys],
   );
 
   const togglePlan = (id: number) => {
@@ -320,7 +414,90 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
             />
             Mostrar eventos académicos
           </label>
+
+          <button
+            type="button"
+            onClick={() => setOnlyConflicts((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+              onlyConflicts
+                ? 'border-rose-500 bg-rose-600 text-white'
+                : conflicts.length > 0
+                  ? 'border-rose-500/45 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {conflicts.length > 0 ? (
+              <>
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {onlyConflicts
+                  ? `Mostrando solo conflictos (${conflicts.length})`
+                  : `${conflicts.length} conflicto(s) de aula`}
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5" /> 0 conflictos de aulas
+              </>
+            )}
+          </button>
         </div>
+
+        {/* Panel de Conflictos de Superposición de Aulas */}
+        {conflicts.length > 0 && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/8 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                Se detectaron {conflicts.length} superposición(es) de aula en las capas activas
+              </p>
+              {aulaFilter && (
+                <button
+                  type="button"
+                  onClick={() => setAulaFilter('')}
+                  className="rounded-lg border border-rose-500/35 px-2 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/10 dark:text-rose-300"
+                >
+                  Ver todas las aulas
+                </button>
+              )}
+            </div>
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+              {conflicts.map((cf) => (
+                <div
+                  key={cf.key}
+                  className="flex flex-col justify-between gap-2 rounded-lg border border-rose-500/30 bg-[var(--surface)] p-2.5"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-mono text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                        {cf.diaNombre} · {cf.overlapStart}–{cf.overlapEnd}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                        <MapPin className="h-3 w-3" /> {cf.aula}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-semibold text-[var(--text)]">
+                      1) {cf.a.materiaNombre} ({cf.a.planNombre} · {cf.a.horaInicio}–{cf.a.horaFin})
+                    </p>
+                    <p className="font-semibold text-[var(--text)]">
+                      2) {cf.b.materiaNombre} ({cf.b.planNombre} · {cf.b.horaInicio}–{cf.b.horaFin})
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAulaFilter(cf.aula);
+                        setVista('semanal');
+                      }}
+                      className="rounded-lg border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                    >
+                      Aislar aula en calendario
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Sincronización automática con Google Calendar + Export .ics */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
@@ -410,18 +587,29 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                     <p className="py-4 text-center text-[11px] text-[var(--text-muted)]">—</p>
                   ) : (
                     <div className="space-y-2">
-                      {items.map((b, i) => (
+                      {items.map((b, i) => {
+                        const hasConflict = conflictBloqueKeys.has(bloqueKey(b));
+                        return (
                         <button
                           key={`${b.catedraId}-${i}`}
                           type="button"
                           onClick={() => setSelectedBloque(b)}
                           className={`w-full rounded-lg border p-2 text-left transition hover:scale-[1.01] ${
-                            planColorMap.get(b.planId) ?? PLAN_PALETTE[0]
+                            hasConflict
+                              ? 'border-rose-500 bg-rose-500/15 text-rose-900 ring-2 ring-rose-500/50 dark:text-rose-100'
+                              : planColorMap.get(b.planId) ?? PLAN_PALETTE[0]
                           }`}
                         >
-                          <p className="font-mono text-[11px] font-bold">
-                            {b.horaInicio}–{b.horaFin}
-                          </p>
+                          <div className="flex items-center justify-between gap-1">
+                            <p className="font-mono text-[11px] font-bold">
+                              {b.horaInicio}–{b.horaFin}
+                            </p>
+                            {hasConflict && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                                <AlertTriangle className="h-2.5 w-2.5" /> Choque
+                              </span>
+                            )}
+                          </div>
                           <p className="mt-0.5 text-[11px] font-bold leading-tight">{b.materiaNombre}</p>
                           <p className="mt-0.5 text-[11px] opacity-85">
                             {b.planNombre} · {b.materiaAnio}° · Com. {b.comision}
@@ -432,7 +620,8 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                             </p>
                           )}
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -614,6 +803,23 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                 <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px]">
                   <p className="font-bold">Comentarios:</p>
                   <p className="mt-0.5 text-[var(--text-muted)]">{selectedBloque.comentarios}</p>
+                </div>
+              )}
+              {(conflictsByBloque.get(bloqueKey(selectedBloque)) ?? []).length > 0 && (
+                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
+                  <p className="inline-flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="h-4 w-4" /> Superposición de aula detectada
+                  </p>
+                  <ul className="mt-1.5 space-y-1 text-[11px] text-rose-800 dark:text-rose-200">
+                    {(conflictsByBloque.get(bloqueKey(selectedBloque)) ?? []).map((cf) => {
+                      const other = cf.a.catedraId === selectedBloque.catedraId ? cf.b : cf.a;
+                      return (
+                        <li key={cf.key}>
+                          • Choca con <strong>{other.materiaNombre}</strong> ({other.planNombre} · {other.horaInicio}–{other.horaFin}) entre <strong>{cf.overlapStart}–{cf.overlapEnd}</strong> en <strong>{cf.aula}</strong>.
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               )}
             </div>
