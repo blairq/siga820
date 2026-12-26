@@ -9,6 +9,7 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   BookOpen,
   FileCheck2,
   Database,
@@ -170,6 +171,9 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     add({ id: 'auditoria', label: 'Auditoría', icon: Eye, group: 'admin' });
   }
 
+  if (hasPermission(user, 'asistente:usar')) {
+    add({ id: 'asistente', label: 'Asistente AI', icon: Sparkles, group: 'institucional' });
+  }
   add({ id: 'organigrama', label: 'Organigrama', icon: Network, group: 'institucional' });
   return items;
 }
@@ -619,6 +623,8 @@ export function App() {
             <AdminSetupView notify={notify} />
           ) : activeSection === 'avanzado' ? (
             <AdminAvanzadoView notify={notify} />
+          ) : activeSection === 'asistente' && hasPermission(user, 'asistente:usar') ? (
+            <GeminiChatWidget user={user} currentRoute={hashRoute.path} mode="page" />
           ) : activeSection === 'mcp' ? (
             <McpTokensView notify={notify} />
           ) : activeSection === 'auditoria' ? (
@@ -746,7 +752,7 @@ export function App() {
         </div>
       )}
 
-      {hasPermission(user, 'asistente:usar') && (
+      {hasPermission(user, 'asistente:usar') && activeSection !== 'asistente' && (
         <GeminiChatWidget user={user} currentRoute={hashRoute.path} />
       )}
       <ToastStack toasts={toasts} />

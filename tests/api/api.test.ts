@@ -748,7 +748,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(34);
+      expect(body.permisos.length).toBe(35);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1888,15 +1888,25 @@ describe('SIGA 820 API Integration Tests', () => {
         body: { rol: 'ESTUDIANTE', permiso: 'asistente:usar', habilitado: true },
       });
 
-      // 5. Permiso asistente:subir_imagenes: bloqueado por defecto a ESTUDIANTE (403) y habilitado en DOCENTE
+      // 5. Permisos asistente:subir_imagenes y asistente:exportar_archivos
       const stEstImg = (await (await api('GET', '/api/asistente/status', { cookie: estCookie })).json()) as {
         canUploadImages?: boolean;
+        canExportFiles?: boolean;
       };
       expect(stEstImg.canUploadImages).toBe(false);
+      expect(stEstImg.canExportFiles).toBe(false);
       const stDocImg = (await (await api('GET', '/api/asistente/status', { cookie: docCookie })).json()) as {
         canUploadImages?: boolean;
+        canExportFiles?: boolean;
       };
       expect(stDocImg.canUploadImages).toBe(true);
+      expect(stDocImg.canExportFiles).toBe(true);
+
+      // Estudiante sin permiso asistente:exportar_archivos recibe 403 al intentar descargar
+      const exportBlocked = await api('GET', '/api/asistente/archivos/inexistente123', {
+        cookie: estCookie,
+      });
+      expect(exportBlocked.status).toBe(403);
 
       env.GEMINI_API_KEY = 'AIzaSyTestDummyKeyForRbacImageCheck123';
       const imgBlocked = await api('POST', '/api/asistente/chat', {

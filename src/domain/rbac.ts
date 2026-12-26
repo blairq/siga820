@@ -51,6 +51,7 @@ export type PermisoCodigo =
   | 'organigrama:editar'
   | 'asistente:usar'
   | 'asistente:subir_imagenes'
+  | 'asistente:exportar_archivos'
   // Administración & Seguridad (4)
   | 'usuarios:gestionar'
   | 'catedras:administrar'
@@ -412,6 +413,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'write',
     esMutacion: false,
   },
+  {
+    codigo: 'asistente:exportar_archivos',
+    nombre: 'Exportar listados y documentos desde el Asistente',
+    descripcion: 'Permitir que el Asistente AI genere archivos descargables (Excel, CSV, Word, PDF) con listados o texto propio.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
 
   // Administración & Seguridad
   {
@@ -473,6 +482,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'actas_final:cargar',
     'asistente:usar',
     'asistente:subir_imagenes',
+    'asistente:exportar_archivos',
   ],
   SECRETARIA: [
     'trayectoria:ver_todos',
@@ -503,6 +513,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'organigrama:editar',
     'asistente:usar',
     'asistente:subir_imagenes',
+    'asistente:exportar_archivos',
   ],
   ADMIN: ALL_PERMISO_CODIGOS,
   AUDITORIA: [
@@ -515,6 +526,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'estadisticas:ver',
     'auditoria:ver',
     'asistente:usar',
+    'asistente:exportar_archivos',
   ],
 };
 

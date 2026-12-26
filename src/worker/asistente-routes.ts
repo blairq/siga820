@@ -754,6 +754,20 @@ async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS asistente_archivos (
+        id TEXT PRIMARY KEY,
+        usuario_id INTEGER NOT NULL,
+        nombre_archivo TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        formato TEXT NOT NULL,
+        tamano_bytes INTEGER NOT NULL DEFAULT 0,
+        contenido_base64 TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
 }
 
 async function logAsistenteUsage(
@@ -1018,6 +1032,7 @@ export function registerAsistenteRoutes(
         allowedActionsCount: allowedTools.length,
         canUseChat: eff.permisos.has('asistente:usar'),
         canUploadImages: eff.permisos.has('asistente:subir_imagenes'),
+        canExportFiles: eff.permisos.has('asistente:exportar_archivos'),
         debugTools: Boolean(rlCfg.assistantDebugTools && eff.roles.includes('ADMIN')),
         profileSummary: personalized.summaryBadges,
       });
@@ -1156,6 +1171,46 @@ export function registerAsistenteRoutes(
     return c.json({ ok: true, id });
   });
 
+  // GET /api/asistente/archivos/:id — Descarga segura de Excel/CSV/Word/PDF generado por el Asistente
+  app.get(
+    '/api/asistente/archivos/:id',
+    requirePermission('asistente:exportar_archivos'),
+    async (c) => {
+      await ensureAsistenteTables(c.env.DB);
+      const user = c.get('user')!;
+      const id = String(c.req.param('id') || '').trim();
+      if (!/^[a-z0-9_-]{6,40}$/i.test(id)) {
+        return c.json({ error: 'ID de archivo inválido.' }, 400);
+      }
+      const row = await c.env.DB.prepare(
+        `SELECT nombre_archivo, mime_type, contenido_base64
+         FROM asistente_archivos
+         WHERE id = ? AND usuario_id = ?`,
+      )
+        .bind(id, user.userId)
+        .first<{ nombre_archivo: string; mime_type: string; contenido_base64: string }>();
+      if (!row) {
+        return c.json({ error: 'Archivo no encontrado o vencido (disponible 24h).' }, 404);
+      }
+
+      const binStr = atob(row.contenido_base64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      const safeName = row.nombre_archivo.replace(/["\r\n]/g, '_');
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': row.mime_type,
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, no-store',
+        },
+      });
+    },
+  );
+
   // POST /api/asistente/chat — Asistente conversacional con Tool Search sobre MCP
   // con los permisos EXACTOS del usuario autenticado (sin inflar el prompt con 38 tools).
   app.post('/api/asistente/chat', requirePermission('asistente:usar'), async (c) => {
@@ -1269,6 +1324,19 @@ Cómo comportarte como asistente personalizado de este usuario:
 \`\`\`siga-guia
 {"titulo":"Cómo hacer la tarea","pasos":[{"texto":"Descripción corta y clara del paso","ruta":"/ruta","label":"Ir a la pantalla"}]}
 \`\`\`
+- EXPORTACIÓN DE LISTADOS Y DOCUMENTOS (Excel / CSV / Word / PDF):${
+      eff.permisos.has('asistente:exportar_archivos')
+        ? `
+  - Este usuario TIENE permiso para exportar archivos descargables (herramienta MCP "siga_exportar_documento").
+  - Cuando pida un listado, reporte, planilla o documento para descargar y NO haya especificado el formato, REPREGUNTALE brevemente en qué formato lo prefiere: **Excel (.xlsx)**, **CSV**, **Word (.doc)** o **PDF** (y si lo quiere con resumen en pantalla en tabla Markdown).
+  - Cuando ya indicó el formato (ej. "en Excel", "pasámelo en PDF", "armame un Word con..."), consultá los datos reales que hagan falta vía MCP, invocá "siga_exportar_documento" y devolvé SIEMPRE al final de tu respuesta este bloque JSON exacto para mostrar el botón de descarga directa:
+\`\`\`siga-archivo
+{"archivoId":"ID_DEVUELTO","nombreArchivo":"nombre.xlsx","formato":"xlsx","titulo":"Título","downloadUrl":"/api/asistente/archivos/ID_DEVUELTO"}
+\`\`\``
+        : `
+  - Este usuario NO tiene permiso para exportar archivos (asistente:exportar_archivos). Si pide descargar un Excel, Word o PDF, explicale amablemente que su rol/permisos actuales no tienen habilitada la exportación de archivos desde el asistente, pero que podés mostrarle el listado prolijo en tabla Markdown acá mismo.`
+    }
+- FORMATO VISUAL: Usá Markdown limpio (encabezados, negritas, listas y **tablas Markdown** con | columna | columna | cuando muestres listados de varios ítems).
 - Antes de ejecutar acciones destructivas (eliminar/revocar), pedí confirmación breve al usuario salvo que ya lo haya pedido explícitamente.
 - Si una acción no aparece en "buscar_acciones_mcp", explicale amablemente que su rol/permisos actuales no incluyen esa operación.
 - Respondé siempre en español rioplatense claro, conciso y práctico.`;

@@ -20,6 +20,7 @@ import {
 } from '../domain';
 import { ensureRbacTable, ensureUserRbacTables, requireRoles } from './auth';
 import type { AppVars, Env, RolUsuario } from './env';
+import { generateExportDocument, type ExportFormat } from './export-generator';
 import { triggerAutoSyncForAllConnected } from './gcal-sync';
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -541,6 +542,39 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_exportar_documento',
+    description:
+      'Genera un archivo descargable real en Excel (.xlsx), CSV (.csv), Word (.doc) o PDF (.pdf) a partir de listados (columnas + filas) y/o texto propio redactado. Devuelve un link de descarga directa.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        formato: {
+          type: 'string',
+          enum: ['xlsx', 'csv', 'word', 'pdf'],
+          description: 'Formato de salida: xlsx (Excel), csv, word (.doc) o pdf',
+        },
+        titulo: { type: 'string', description: 'Título principal del listado o documento' },
+        subtitulo: { type: 'string', description: 'Subtítulo opcional (carrera, ciclo, filtros)' },
+        columnas: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Encabezados de columna para listados tabulares (opcional)',
+        },
+        filas: {
+          type: 'array',
+          items: { type: 'array', items: { type: 'string' } },
+          description: 'Filas de datos correspondientes a las columnas (opcional)',
+        },
+        contenidoTexto: {
+          type: 'string',
+          description: 'Texto libre / informe / nota en párrafos (ideal para Word o PDF con texto propio)',
+        },
+      },
+      required: ['formato', 'titulo'],
+    },
+  },
+  {
     name: 'siga_list_aulas',
     description: 'Lista todas las aulas, edificios, pisos, tipo, capacidad y bloques 3D registrados.',
     requiredScope: 'read:catalog',
@@ -1006,6 +1040,7 @@ const MCP_TOOL_RBAC: Record<
   siga_list_planes: { anyOf: ['planes:ver'] },
   siga_get_plan: { anyOf: ['planes:ver'] },
   siga_list_aulas: { anyOf: ['planes:ver'] },
+  siga_exportar_documento: { anyOf: ['asistente:exportar_archivos'] },
   siga_get_organigrama: { anyOf: ['planes:ver'] },
   siga_list_mesas: { anyOf: ['planes:ver'] },
   siga_mi_trayectoria: { anyOf: ['trayectoria:ver_propia'] },
@@ -1105,6 +1140,85 @@ async function runMcpToolHandler(
   const okTool = (data: unknown) => ({ ok: true as const, data });
   try {
     switch (toolName) {
+      case 'siga_exportar_documento': {
+        const rawFmt = String(args.formato ?? '').trim().toLowerCase();
+        const fmt: ExportFormat =
+          rawFmt === 'excel' || rawFmt === 'xlsx'
+            ? 'xlsx'
+            : rawFmt === 'csv'
+              ? 'csv'
+              : rawFmt === 'word' || rawFmt === 'doc' || rawFmt === 'docx'
+                ? 'word'
+                : 'pdf';
+        const titulo = String(args.titulo ?? '').trim() || 'Listado SIGA 820';
+        const subtitulo = args.subtitulo ? String(args.subtitulo).trim() : undefined;
+        const columnas = Array.isArray(args.columnas) ? args.columnas.map((x) => String(x ?? '')) : undefined;
+        const filas = Array.isArray(args.filas)
+          ? (args.filas as unknown[])
+              .slice(0, 2000)
+              .map((row) =>
+                Array.isArray(row)
+                  ? row.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
+                  : [String(row ?? '')],
+              )
+          : undefined;
+        const contenidoTexto = args.contenidoTexto ? String(args.contenidoTexto) : undefined;
+
+        const generated = generateExportDocument({
+          formato: fmt,
+          titulo,
+          subtitulo,
+          columnas,
+          filas,
+          contenidoTexto,
+        });
+
+        await c.env.DB.prepare(
+          `CREATE TABLE IF NOT EXISTS asistente_archivos (
+            id TEXT PRIMARY KEY,
+            usuario_id INTEGER NOT NULL,
+            nombre_archivo TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            formato TEXT NOT NULL,
+            tamano_bytes INTEGER NOT NULL DEFAULT 0,
+            contenido_base64 TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+          )`,
+        ).run();
+
+        // Auto-limpieza de exportaciones mayores a 24 horas
+        await c.env.DB.prepare(
+          `DELETE FROM asistente_archivos WHERE created_at < datetime('now', '-24 hours')`,
+        ).run();
+
+        const archivoId = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+        const ownerId = tokenRow.creado_por ?? 0;
+        await c.env.DB.prepare(
+          `INSERT INTO asistente_archivos (id, usuario_id, nombre_archivo, mime_type, formato, tamano_bytes, contenido_base64)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            archivoId,
+            ownerId,
+            generated.nombreArchivo,
+            generated.mimeType,
+            fmt,
+            generated.tamanoBytes,
+            generated.base64,
+          )
+          .run();
+
+        return okTool({
+          archivoId,
+          nombreArchivo: generated.nombreArchivo,
+          formato: fmt,
+          titulo,
+          tamanoBytes: generated.tamanoBytes,
+          filasCount: filas?.length ?? 0,
+          downloadUrl: `/api/asistente/archivos/${archivoId}`,
+        });
+      }
+
       case 'siga_list_aulas': {
         const ed = args.edificio ? String(args.edificio).trim() : null;
         const { results } = ed
