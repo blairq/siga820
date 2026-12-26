@@ -494,8 +494,31 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
     return null;
   }
 
-  const openInNewTab = () => {
-    window.open(`${window.location.pathname}#/asistente`, '_blank', 'noopener');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadFile = async (f: DownloadFileCard) => {
+    setErrorMsg(null);
+    setDownloadingId(f.archivoId || f.downloadUrl);
+    try {
+      const res = await fetch(f.downloadUrl, { credentials: 'include' });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errJson?.error || `No se pudo descargar el archivo (HTTP ${res.status}).`);
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = f.nombreArchivo || 'archivo-siga820';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error descargando el archivo.');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   const renderHistoryList = (compact: boolean) => (
@@ -653,13 +676,19 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
                         </div>
                       </div>
                     </div>
-                    <a
-                      href={f.downloadUrl}
-                      download={f.nombreArchivo}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white transition hover:opacity-90 dark:bg-[#0D9488]"
+                    <button
+                      type="button"
+                      disabled={downloadingId === (f.archivoId || f.downloadUrl)}
+                      onClick={() => void handleDownloadFile(f)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50 dark:bg-[#0D9488]"
                     >
-                      <Download className="h-4 w-4" /> Descargar
-                    </a>
+                      {downloadingId === (f.archivoId || f.downloadUrl) ? (
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      Descargar
+                    </button>
                   </div>
                 );
               })}
@@ -970,15 +999,16 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
           >
             {expandedModal ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
-          <button
-            type="button"
-            onClick={openInNewTab}
+          <a
+            href={`${window.location.pathname}#/asistente`}
+            target="_blank"
+            rel="noopener noreferrer"
             title="Abrir en una pestaña aparte"
             aria-label="Abrir en pestaña aparte"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/85 hover:bg-white/15 hover:text-white"
           >
             <ExternalLink className="h-4 w-4" />
-          </button>
+          </a>
           <button
             type="button"
             onClick={() => {
