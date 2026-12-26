@@ -103,6 +103,30 @@ const CONDICIONES = [
   'Ausente',
 ] as const;
 
+const NOTA_PARCIAL_OPTIONS = ['', 'Aus.', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'] as const;
+
+interface ParcialesDraftRow {
+  parcial1: string;
+  recup1: string;
+  parcial2: string;
+  recup2: string;
+  notaFinal: string;
+  condicionFinal: string;
+  observaciones: string;
+}
+
+function makeParcialesRow(a: AlumnoCatedra): ParcialesDraftRow {
+  return {
+    parcial1: a.parciales?.parcial1 ?? '',
+    recup1: a.parciales?.recup1 ?? '',
+    parcial2: a.parciales?.parcial2 ?? '',
+    recup2: a.parciales?.recup2 ?? '',
+    notaFinal: a.parciales?.notaFinal ?? (a.notaFinal !== null ? String(a.notaFinal) : ''),
+    condicionFinal: a.parciales?.condicionFinal ?? '',
+    observaciones: a.parciales?.observaciones ?? '',
+  };
+}
+
 export function DocenteView({ activeSection, canManageDocs = true, notify }: Props) {
   const hashRoute = useHashRoute();
   const [perfil, setPerfil] = useState<DocentePerfil | null>(null);
@@ -178,6 +202,17 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   const [savingGrade, setSavingGrade] = useState(false);
   const [historyTarget, setHistoryTarget] = useState<AlumnoCatedra | null>(null);
 
+  // Inline parciales / recuperatorios / cierre de cursada state
+  const [parcialesDraft, setParcialesDraft] = useState<Record<number, ParcialesDraftRow>>({});
+  const [dirtyEstIds, setDirtyEstIds] = useState<number[]>([]);
+  const [libroDraft, setLibroDraft] = useState<string>('');
+  const [folioDraft, setFolioDraft] = useState<string>('');
+  const [fechaCierreDraft, setFechaCierreDraft] = useState<string>(
+    new Date().toISOString().slice(0, 10),
+  );
+  const [metaDirty, setMetaDirty] = useState<boolean>(false);
+  const [savingParciales, setSavingParciales] = useState<boolean>(false);
+
   const loadCatedras = useCallback(async () => {
     setLoading(true);
     try {
@@ -205,6 +240,12 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           `/api/docente/catedras/${catedraId}/alumnos`,
         );
         setAlumnos(res.alumnos);
+        const nextDraft: Record<number, ParcialesDraftRow> = {};
+        for (const a of res.alumnos) {
+          nextDraft[a.estudianteId] = makeParcialesRow(a);
+        }
+        setParcialesDraft(nextDraft);
+        setDirtyEstIds([]);
       } catch (e) {
         notify(e instanceof Error ? e.message : 'Error cargando alumnos', 'error');
       } finally {
@@ -215,9 +256,92 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   );
 
   useEffect(() => {
-    if (selectedCat) loadAlumnos(selectedCat.id);
-    else setAlumnos([]);
+    if (selectedCat) {
+      setLibroDraft(selectedCat.libroCursada ?? '');
+      setFolioDraft(selectedCat.folioCursada ?? '');
+      setFechaCierreDraft(selectedCat.fechaCierreCursada ?? new Date().toISOString().slice(0, 10));
+      setMetaDirty(false);
+      loadAlumnos(selectedCat.id);
+    } else {
+      setAlumnos([]);
+      setParcialesDraft({});
+      setDirtyEstIds([]);
+    }
   }, [selectedCat, loadAlumnos]);
+
+  const updateParcialCell = useCallback(
+    (estudianteId: number, field: keyof ParcialesDraftRow, value: string) => {
+      setParcialesDraft((prev) => {
+        const base =
+          prev[estudianteId] ?? {
+            parcial1: '',
+            recup1: '',
+            parcial2: '',
+            recup2: '',
+            notaFinal: '',
+            condicionFinal: '',
+            observaciones: '',
+          };
+        return {
+          ...prev,
+          [estudianteId]: { ...base, [field]: value },
+        };
+      });
+      setDirtyEstIds((prev) => (prev.includes(estudianteId) ? prev : [...prev, estudianteId]));
+    },
+    [],
+  );
+
+  const handleSaveParciales = async () => {
+    if (!selectedCat) return;
+    setSavingParciales(true);
+    try {
+      const items = dirtyEstIds.map((estudianteId) => {
+        const row = parcialesDraft[estudianteId];
+        return {
+          estudianteId,
+          parcial1: row?.parcial1 || null,
+          recup1: row?.recup1 || null,
+          parcial2: row?.parcial2 || null,
+          recup2: row?.recup2 || null,
+          notaFinal: row?.notaFinal || null,
+          condicionFinal: row?.condicionFinal || null,
+          observaciones: row?.observaciones || null,
+        };
+      });
+      await apiFetch(`/api/docente/catedras/${selectedCat.id}/parciales`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          libroCursada: libroDraft.trim() || null,
+          folioCursada: folioDraft.trim() || null,
+          fechaCierreCursada: fechaCierreDraft.trim() || null,
+          items,
+        }),
+      });
+      const updatedMeta = {
+        libroCursada: libroDraft.trim() || null,
+        folioCursada: folioDraft.trim() || null,
+        fechaCierreCursada: fechaCierreDraft.trim() || null,
+      };
+      setCatedras((prev) =>
+        prev.map((c) => (c.id === selectedCat.id ? { ...c, ...updatedMeta } : c)),
+      );
+      setSelectedCat((prev) => (prev && prev.id === selectedCat.id ? { ...prev, ...updatedMeta } : prev));
+      setDirtyEstIds([]);
+      setMetaDirty(false);
+      notify(
+        items.length > 0
+          ? `Parciales y cierre de cursada guardados (${items.length} estudiante${items.length === 1 ? '' : 's'}).`
+          : 'Datos de cierre de cursada (Libro/Folio/Fecha) guardados.',
+        'success',
+      );
+      await loadAlumnos(selectedCat.id);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudieron guardar los parciales', 'error');
+    } finally {
+      setSavingParciales(false);
+    }
+  };
 
   const filteredCatedras = useMemo(() => {
     const q = catSearch.trim().toLowerCase();
@@ -662,7 +786,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
-                        Planilla de Calificaciones · Historial Append-Only
+                        Planilla de Cursada · Parciales, Recuperatorios y Nota Final
                       </p>
                       {inscriptosCount > 0 && (
                         <button
@@ -683,15 +807,84 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
+                        disabled={savingParciales || (dirtyEstIds.length === 0 && !metaDirty)}
+                        onClick={handleSaveParciales}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                          dirtyEstIds.length > 0 || metaDirty
+                            ? 'bg-emerald-600 hover:bg-emerald-700'
+                            : 'bg-emerald-600/70'
+                        }`}
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {savingParciales
+                          ? 'Guardando...'
+                          : dirtyEstIds.length > 0
+                            ? `Guardar parciales (${dirtyEstIds.length})`
+                            : 'Guardar parciales'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setPlanillaModalOpen(true)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:opacity-90 dark:bg-[#0D9488]"
                       >
                         <Printer className="h-3.5 w-3.5" /> Imprimir Planilla Final
                       </button>
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
-                        <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} estudiantes en vista
+                        <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} en vista
                       </span>
                     </div>
+                  </div>
+
+                  {/* Barra compacta de Cierre de Cursada (Libro / Folio / Fecha) */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/55 px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                        Cierre de Cursada:
+                      </span>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="font-semibold text-[var(--text-muted)]">Libro</span>
+                        <input
+                          type="text"
+                          value={libroDraft}
+                          onChange={(e) => {
+                            setLibroDraft(e.target.value);
+                            setMetaDirty(true);
+                          }}
+                          placeholder="Ej. 14"
+                          className="w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono text-xs text-[var(--text)] outline-none focus:border-[#0D9488]"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="font-semibold text-[var(--text-muted)]">Folio</span>
+                        <input
+                          type="text"
+                          value={folioDraft}
+                          onChange={(e) => {
+                            setFolioDraft(e.target.value);
+                            setMetaDirty(true);
+                          }}
+                          placeholder="Ej. 32"
+                          className="w-20 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono text-xs text-[var(--text)] outline-none focus:border-[#0D9488]"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="font-semibold text-[var(--text-muted)]">Fecha</span>
+                        <input
+                          type="date"
+                          value={fechaCierreDraft}
+                          onChange={(e) => {
+                            setFechaCierreDraft(e.target.value);
+                            setMetaDirty(true);
+                          }}
+                          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 font-mono text-xs text-[var(--text)] outline-none focus:border-[#0D9488]"
+                        />
+                      </label>
+                    </div>
+                    {(dirtyEstIds.length > 0 || metaDirty) && (
+                      <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        Tenés cambios sin guardar · Presioná «Guardar parciales»
+                      </span>
+                    )}
                   </div>
 
                   {loadingAlumnos ? (
@@ -704,132 +897,242 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                     </div>
                   ) : alumnosViewMode === 'cards' ? (
                     <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {filteredAlumnos.map((a) => (
-                        <div
-                          key={a.estudianteId}
-                          className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-4"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <p className="font-bold text-[var(--text)]">
-                                {a.apellido}, {a.nombre}
-                              </p>
-                              <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                                DNI {formatDni(a.dni)}
-                              </p>
+                      {filteredAlumnos.map((a) => {
+                        const row = parcialesDraft[a.estudianteId] ?? makeParcialesRow(a);
+                        const isDirty = dirtyEstIds.includes(a.estudianteId);
+                        return (
+                          <div
+                            key={a.estudianteId}
+                            className={`rounded-xl border p-4 transition ${
+                              isDirty
+                                ? 'border-emerald-500/60 bg-emerald-500/5'
+                                : 'border-[var(--border)] bg-[var(--bg-subtle)]/40'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-[var(--text)]">
+                                  {a.apellido}, {a.nombre}
+                                </p>
+                                <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                  DNI {formatDni(a.dni)}
+                                </p>
+                              </div>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                  a.estado === 'APROBADA'
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : a.estado === 'REGULAR'
+                                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                      : a.estado === 'DESAPROBADA'
+                                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {a.estado}
+                              </span>
                             </div>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                a.estado === 'APROBADA'
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  : a.estado === 'REGULAR'
-                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                                    : a.estado === 'DESAPROBADA'
-                                      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              {a.estado}
-                            </span>
-                          </div>
 
-                          <div className="mt-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
-                            <span>
-                              Nota actual: <strong className="font-mono text-[var(--text)]">{a.notaFinal ?? '—'}</strong>
-                            </span>
-                            <span className="font-mono">{a.historial.length} intento{a.historial.length === 1 ? '' : 's'}</span>
-                          </div>
+                            {/* Parciales y recuperatorios en tarjeta */}
+                            <div className="mt-3 grid grid-cols-5 gap-1.5">
+                              {(
+                                [
+                                  { key: 'parcial1', label: '1° P.' },
+                                  { key: 'recup1', label: 'Rec.1' },
+                                  { key: 'parcial2', label: '2° P.' },
+                                  { key: 'recup2', label: 'Rec.2' },
+                                  { key: 'notaFinal', label: 'Final' },
+                                ] as const
+                              ).map((col) => (
+                                <label key={col.key} className="flex flex-col gap-0.5 text-center">
+                                  <span className="text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                                    {col.label}
+                                  </span>
+                                  <select
+                                    value={row[col.key]}
+                                    onChange={(e) =>
+                                      updateParcialCell(a.estudianteId, col.key, e.target.value)
+                                    }
+                                    className={`w-full rounded-lg border px-1 py-1 text-center font-mono text-xs outline-none focus:border-[#0D9488] ${
+                                      col.key === 'notaFinal'
+                                        ? 'border-[#0D9488]/50 bg-[#0D9488]/10 font-bold text-[var(--text)]'
+                                        : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                                    }`}
+                                  >
+                                    {NOTA_PARCIAL_OPTIONS.map((opt) => (
+                                      <option key={opt || 'empty'} value={opt}>
+                                        {opt || '—'}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              ))}
+                            </div>
 
-                          <div className="mt-3 flex items-center gap-2 border-t border-[var(--border)] pt-3">
-                            <button
-                              type="button"
-                              onClick={() => setHistoryTarget(a)}
-                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
-                            >
-                              <History className="h-3 w-3" /> Historial
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setGradeTarget(a);
-                                setCondicion('Promocionada');
-                                setNota('8');
-                              }}
-                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
-                            >
-                              <PlusCircle className="h-3 w-3" /> Cargar nota
-                            </button>
+                            <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                              <span>
+                                Nota RAM: <strong className="font-mono text-[var(--text)]">{a.notaFinal ?? '—'}</strong>
+                              </span>
+                              <span className="font-mono">{a.historial.length} intento{a.historial.length === 1 ? '' : 's'}</span>
+                            </div>
+
+                            <div className="mt-3 flex items-center gap-2 border-t border-[var(--border)] pt-3">
+                              <button
+                                type="button"
+                                onClick={() => setHistoryTarget(a)}
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
+                              >
+                                <History className="h-3 w-3" /> Historial
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setGradeTarget(a);
+                                  const num = Number(row.notaFinal);
+                                  if (Number.isInteger(num) && num >= 1 && num <= 10) {
+                                    setNota(String(num));
+                                    setCondicion(num >= 7 ? 'Promocionada' : num >= 4 ? 'Cursada' : 'Desaprobada');
+                                  } else if (row.notaFinal === 'Aus.') {
+                                    setCondicion('Ausente');
+                                    setNota('');
+                                  } else {
+                                    setCondicion('Promocionada');
+                                    setNota('8');
+                                  }
+                                }}
+                                className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                              >
+                                <PlusCircle className="h-3 w-3" /> Nota RAM
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="mt-4 overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead>
                           <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                            <th className="py-2 pr-3">Estudiante</th>
+                            <th className="py-2 pr-2 text-center">N°</th>
                             <th className="py-2 pr-3">DNI</th>
-                            <th className="py-2 pr-3">Estado</th>
-                            <th className="py-2 pr-3 text-center">Nota</th>
-                            <th className="py-2 pr-3 text-center">Intentos</th>
-                            <th className="py-2 text-right">Acciones</th>
+                            <th className="py-2 pr-3">Estudiante</th>
+                            <th className="py-2 px-1.5 text-center">1° Parcial</th>
+                            <th className="py-2 px-1.5 text-center">Recup.</th>
+                            <th className="py-2 px-1.5 text-center">2° Parcial</th>
+                            <th className="py-2 px-1.5 text-center">Recup.</th>
+                            <th className="py-2 px-1.5 text-center">Nota Final</th>
+                            <th className="py-2 pl-2 text-right">Historial / RAM</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredAlumnos.map((a) => (
-                            <tr key={a.estudianteId} className="border-b border-[var(--border)]/60">
-                              <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
-                                {a.apellido}, {a.nombre}
-                              </td>
-                              <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">
-                                {formatDni(a.dni)}
-                              </td>
-                              <td className="py-2.5 pr-3">
-                                <span
-                                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                                    a.estado === 'APROBADA'
-                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                      : a.estado === 'REGULAR'
-                                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                                        : a.estado === 'DESAPROBADA'
-                                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                          : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {a.estado}
-                                </span>
-                              </td>
-                              <td className="py-2.5 pr-3 text-center font-mono font-bold">
-                                {a.notaFinal ?? '—'}
-                              </td>
-                              <td className="py-2.5 pr-3 text-center font-mono text-[var(--text-muted)]">
-                                {a.historial.length}
-                              </td>
-                              <td className="py-2.5 text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setHistoryTarget(a)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
-                                  >
-                                    <History className="h-3 w-3" /> Historial
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setGradeTarget(a);
-                                      setCondicion('Promocionada');
-                                      setNota('8');
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
-                                  >
-                                    <PlusCircle className="h-3 w-3" /> Cargar nota
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
+                          {filteredAlumnos.map((a, idx) => {
+                            const row = parcialesDraft[a.estudianteId] ?? makeParcialesRow(a);
+                            const isDirty = dirtyEstIds.includes(a.estudianteId);
+                            return (
+                              <tr
+                                key={a.estudianteId}
+                                className={`border-b border-[var(--border)]/60 transition ${
+                                  isDirty ? 'bg-emerald-500/5' : ''
+                                }`}
+                              >
+                                <td className="py-2 pr-2 text-center font-mono text-[11px] text-[var(--text-muted)]">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2 pr-3 font-mono text-[11px] text-[var(--text-muted)]">
+                                  {formatDni(a.dni)}
+                                </td>
+                                <td className="py-2 pr-3">
+                                  <div className="font-semibold text-[var(--text)]">
+                                    {a.apellido}, {a.nombre}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1.5">
+                                    <span
+                                      className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                                        a.estado === 'APROBADA'
+                                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                          : a.estado === 'REGULAR'
+                                            ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                            : a.estado === 'DESAPROBADA'
+                                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                              : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {a.estado}
+                                    </span>
+                                    {a.notaFinal !== null && (
+                                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                                        RAM: {a.notaFinal}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                {(
+                                  ['parcial1', 'recup1', 'parcial2', 'recup2', 'notaFinal'] as const
+                                ).map((field) => (
+                                  <td key={field} className="px-1 py-2 text-center">
+                                    <select
+                                      aria-label={`${field} de ${a.apellido}, ${a.nombre}`}
+                                      value={row[field]}
+                                      onChange={(e) =>
+                                        updateParcialCell(a.estudianteId, field, e.target.value)
+                                      }
+                                      className={`w-[62px] rounded-lg border px-1 py-1 text-center font-mono text-xs outline-none focus:border-[#0D9488] ${
+                                        field === 'notaFinal'
+                                          ? 'border-[#0D9488]/50 bg-[#0D9488]/10 font-bold text-[var(--text)]'
+                                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                                      }`}
+                                    >
+                                      {NOTA_PARCIAL_OPTIONS.map((opt) => (
+                                        <option key={opt || 'empty'} value={opt}>
+                                          {opt || '—'}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                ))}
+                                <td className="py-2 pl-2 text-right">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setHistoryTarget(a)}
+                                      title="Ver historial append-only"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
+                                    >
+                                      <History className="h-3 w-3" /> {a.historial.length}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setGradeTarget(a);
+                                        const num = Number(row.notaFinal);
+                                        if (Number.isInteger(num) && num >= 1 && num <= 10) {
+                                          setNota(String(num));
+                                          setCondicion(
+                                            num >= 7
+                                              ? 'Promocionada'
+                                              : num >= 4
+                                                ? 'Cursada'
+                                                : 'Desaprobada',
+                                          );
+                                        } else if (row.notaFinal === 'Aus.') {
+                                          setCondicion('Ausente');
+                                          setNota('');
+                                        } else {
+                                          setCondicion('Promocionada');
+                                          setNota('8');
+                                        }
+                                      }}
+                                      title="Registrar nota oficial en el historial RAM"
+                                      className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                                    >
+                                      <PlusCircle className="h-3 w-3" /> Nota RAM
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1145,8 +1448,28 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
 
       {planillaModalOpen && selectedCat && (
         <PlanillaFinalCursadaModal
-          catedra={selectedCat}
-          alumnos={filteredAlumnos}
+          catedra={{
+            ...selectedCat,
+            libroCursada: libroDraft.trim() || selectedCat.libroCursada || null,
+            folioCursada: folioDraft.trim() || selectedCat.folioCursada || null,
+            fechaCierreCursada: fechaCierreDraft.trim() || selectedCat.fechaCierreCursada || null,
+          }}
+          alumnos={filteredAlumnos.map((a) => {
+            const draft = parcialesDraft[a.estudianteId];
+            if (!draft) return a;
+            return {
+              ...a,
+              parciales: {
+                parcial1: draft.parcial1 || null,
+                recup1: draft.recup1 || null,
+                parcial2: draft.parcial2 || null,
+                recup2: draft.recup2 || null,
+                notaFinal: draft.notaFinal || null,
+                condicionFinal: draft.condicionFinal || null,
+                observaciones: draft.observaciones || null,
+              },
+            };
+          })}
           docenteTitularLabel={
             perfil ? `${perfil.apellido}, ${perfil.nombre}` : 'Docente Responsable'
           }
