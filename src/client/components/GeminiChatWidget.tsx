@@ -273,6 +273,7 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [sending, setSending] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -493,8 +494,6 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
     }
     return null;
   }
-
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const handleDownloadFile = async (f: DownloadFileCard) => {
     setErrorMsg(null);
