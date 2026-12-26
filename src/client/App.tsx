@@ -30,6 +30,7 @@ import {
   Layers,
   MoreHorizontal,
   X,
+  Network,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -50,6 +51,7 @@ import { AdminSetupView } from './components/AdminSetupView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
+import { OrganigramaView } from './components/OrganigramaView';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
@@ -119,6 +121,7 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
   if (isAuditoria || hasPermission(user, 'calendario_academico:gestionar')) {
     base.push({ id: 'calendario_academico', label: 'Calendario Acad.', icon: Calendar });
   }
+  base.push({ id: 'organigrama', label: 'Organigrama', icon: Network });
   return base;
 }
 
@@ -496,6 +499,8 @@ export function App() {
               canManageGlobal={hasPermission(user, 'mesas:gestionar')}
               notify={notify}
             />
+          ) : activeSection === 'organigrama' ? (
+            <OrganigramaView notify={notify} />
           ) : isSharedGestionSection ? (
             <PortalGestionView
               mode={

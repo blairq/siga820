@@ -39,7 +39,7 @@ export type PermisoCodigo =
   | 'documentos:subir'
   | 'documentos:ver_todos'
   | 'documentos:validar'
-  // Institucional (7)
+  // Institucional (8)
   | 'estudiantes:gestionar'
   | 'mesas:gestionar'
   | 'mesas:configurar_plazos'
@@ -47,6 +47,7 @@ export type PermisoCodigo =
   | 'auditoria:ver'
   | 'doc_institucional:gestionar'
   | 'calendario_academico:gestionar'
+  | 'organigrama:editar'
   // Administración & Seguridad (4)
   | 'usuarios:gestionar'
   | 'catedras:administrar'
@@ -376,6 +377,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'write',
     esMutacion: true,
   },
+  {
+    codigo: 'organigrama:editar',
+    nombre: 'Editar organigrama institucional',
+    descripcion: 'Crear, renombrar y estructurar cargos del organigrama (ROM Res. 138/14) y vincular titulares/correos.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Administración & Seguridad
   {
@@ -460,6 +469,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'auditoria:ver',
     'doc_institucional:gestionar',
     'calendario_academico:gestionar',
+    'organigrama:editar',
   ],
   ADMIN: ALL_PERMISO_CODIGOS,
   AUDITORIA: [

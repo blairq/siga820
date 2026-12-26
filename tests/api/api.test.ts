@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(28);
+      expect(Object.keys(backupJson.tablas).length).toBe(29);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -743,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(30);
+      expect(body.permisos.length).toBe(31);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1582,6 +1582,55 @@ describe('SIGA 820 API Integration Tests', () => {
         cookie: estCookie,
       });
       expect(bajaPlazo.status).toBe(200);
+    });
+  });
+
+  describe('Organigrama Institucional (ROM Res. ST N° 138/14) y permiso organigrama:editar', () => {
+    it('seeds official ROM hierarchy, allows SECRETARIA/ADMIN to edit/link users, and blocks DOCENTE/ESTUDIANTE', async () => {
+      const secCookie = await loginAs('secretaria.demo@isettrelew.edu.ar');
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      // Lectura inicial para cualquier rol (autoseed ROM)
+      const getEst = await api('GET', '/api/organigrama', { cookie: estCookie });
+      expect(getEst.status).toBe(200);
+      const estJson = (await getEst.json()) as { canEdit: boolean; cargos: Array<{ id: number; nombreCargo: string }> };
+      expect(estJson.canEdit).toBe(false);
+      expect(estJson.cargos.length).toBeGreaterThanOrEqual(8);
+      expect(estJson.cargos.some((c) => c.nombreCargo.includes('Consejo Institucional'))).toBe(true);
+      expect(estJson.cargos.some((c) => c.nombreCargo.includes('Dirección'))).toBe(true);
+
+      // DOCENTE sin permiso organigrama:editar -> 403
+      const docCreate = await api('POST', '/api/organigrama/cargos', {
+        cookie: docCookie,
+        body: { nombreCargo: 'Jefe Test', categoria: 'JEFATURA' },
+      });
+      expect(docCreate.status).toBe(403);
+
+      // SECRETARIA con permiso organigrama:editar -> 201, puede editar nombre y vincular email
+      const secCreate = await api('POST', '/api/organigrama/cargos', {
+        cookie: secCookie,
+        body: {
+          parentId: estJson.cargos[0].id,
+          nombreCargo: 'Jefatura de Área Técnica',
+          categoria: 'JEFATURA',
+          titularNombre: 'Ing. Demo Chubut',
+          titularEmail: 'jefatura.tecnica@isettrelew.edu.ar',
+        },
+      });
+      expect(secCreate.status).toBe(201);
+      const createdId = ((await secCreate.json()) as { id: number }).id;
+
+      const secUpdate = await api('PUT', `/api/organigrama/cargos/${createdId}`, {
+        cookie: secCookie,
+        body: { nombreCargo: 'Jefatura de Departamento Técnico' },
+      });
+      expect(secUpdate.status).toBe(200);
+
+      const secDel = await api('DELETE', `/api/organigrama/cargos/${createdId}`, {
+        cookie: secCookie,
+      });
+      expect(secDel.status).toBe(200);
     });
   });
 });

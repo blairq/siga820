@@ -9,9 +9,9 @@ import {
 } from '@/domain/rbac';
 
 describe('RBAC catalog & guardrails', () => {
-  it('defines 30 unique permissions across all 6 categories', () => {
-    expect(RBAC_PERMISOS).toHaveLength(30);
-    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(30);
+  it('defines 31 unique permissions across all 6 categories', () => {
+    expect(RBAC_PERMISOS).toHaveLength(31);
+    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(31);
   });
 
   it('builds a clean default matrix for all 5 roles', () => {
@@ -32,6 +32,7 @@ describe('RBAC catalog & guardrails', () => {
     expect(m.SECRETARIA['doc_academica:gestionar']).toBe(true);
     expect(m.SECRETARIA['calendario_academico:gestionar']).toBe(true);
     expect(m.SECRETARIA['mesas:configurar_plazos']).toBe(true);
+    expect(m.SECRETARIA['organigrama:editar']).toBe(true);
     expect(m.SECRETARIA['rbac:gestionar']).toBe(false);
     expect(m.AUDITORIA['auditoria:ver']).toBe(true);
     expect(m.AUDITORIA['calificaciones:cargar']).toBe(false);

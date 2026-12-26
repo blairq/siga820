@@ -45,6 +45,7 @@ import { registerAbmRoutes } from './abm-routes';
 import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
 import { registerMcpRoutes } from './mcp-routes';
 import { registerMesasActasRoutes } from './mesas-actas-routes';
+import { registerOrganigramaRoutes } from './organigrama-routes';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -80,6 +81,7 @@ const ALL_TABLES = [
   'coordinadores_carrera',
   'actas_final',
   'mesa_final_resultados',
+  'organigrama_cargos',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -4482,6 +4484,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* Coordinadores de Carrera, Mesas de Final, Resultados y Actas PDF */
   /* ---------------------------------------------------------------- */
   registerMesasActasRoutes(app);
+  registerOrganigramaRoutes(app);
 
   return app;
 }
