@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Users,
   FileCheck2,
@@ -17,8 +17,8 @@ import {
   ToggleRight,
   Plus,
   Edit3,
-  Trash2,
   X,
+  UserPlus,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -31,6 +31,31 @@ import {
   PlanResumen,
 } from '../lib/api';
 import { ConstanciaPreview } from '../components/ConstanciaPreview';
+import { SearchableSelect, SearchableOption } from '../components/SearchableSelect';
+
+interface CatedraActivaOption {
+  id: number;
+  planCodigo: string;
+  planNombre: string;
+  materiaNumero: number;
+  materiaNombre: string;
+  cicloLectivo: number;
+  cuatrimestre: string;
+  comision: string;
+  activa: boolean;
+}
+
+interface MesaAbiertaOption {
+  id: number;
+  planCodigo: string;
+  planNombre: string;
+  materiaNumero: number;
+  materiaNombre: string;
+  llamado: string;
+  fecha: string;
+  hora: string | null;
+  estado: string;
+}
 
 interface EstudianteListRow {
   id: number;
@@ -91,9 +116,20 @@ export function SecretariaView({ activeSection, notify }: Props) {
 
   // Exception modal
   const [excOpen, setExcOpen] = useState(false);
+  const [excTipo, setExcTipo] = useState<'CURSADA' | 'FINAL'>('CURSADA');
   const [excEstId, setExcEstId] = useState<string>('');
+  const [excEstSelected, setExcEstSelected] = useState<{ label: string; badge?: string; sublabel?: string } | null>(null);
+  const [excEstResults, setExcEstResults] = useState<EstudianteListRow[]>([]);
+  const [excEstLoading, setExcEstLoading] = useState(false);
   const [excCatId, setExcCatId] = useState<string>('');
+  const [excCatedras, setExcCatedras] = useState<CatedraActivaOption[]>([]);
+  const [excCatedrasLoading, setExcCatedrasLoading] = useState(false);
+  const [excMesaId, setExcMesaId] = useState<string>('');
+  const [excMesas, setExcMesas] = useState<MesaAbiertaOption[]>([]);
+  const [excMesasLoading, setExcMesasLoading] = useState(false);
   const [excMotivo, setExcMotivo] = useState<string>('');
+  const [excSubmitting, setExcSubmitting] = useState(false);
+  const [estModalFromExc, setEstModalFromExc] = useState(false);
 
   // ABM Estudiante modal
   const [estModalOpen, setEstModalOpen] = useState(false);
@@ -211,23 +247,149 @@ export function SecretariaView({ activeSection, notify }: Props) {
     }
   };
 
+  const searchExcEstudiantes = useCallback(
+    async (q: string) => {
+      setExcEstLoading(true);
+      try {
+        const params = new URLSearchParams({ limit: '15' });
+        if (q.trim()) params.set('q', q.trim());
+        const res = await apiFetch<{ estudiantes: EstudianteListRow[] }>(
+          `/api/secretaria/estudiantes?${params.toString()}`,
+        );
+        setExcEstResults(res.estudiantes ?? []);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Error buscando estudiantes', 'error');
+      } finally {
+        setExcEstLoading(false);
+      }
+    },
+    [notify],
+  );
+
+  const loadExcCatalogs = useCallback(async () => {
+    setExcCatedrasLoading(true);
+    setExcMesasLoading(true);
+    try {
+      const [catRes, mesaRes] = await Promise.all([
+        apiFetch<{ catedras: CatedraActivaOption[] }>('/api/admin/catedras'),
+        apiFetch<{ mesas: MesaAbiertaOption[] }>('/api/secretaria/mesas'),
+      ]);
+      setExcCatedras((catRes.catedras ?? []).filter((c) => c.activa));
+      setExcMesas((mesaRes.mesas ?? []).filter((m) => m.estado === 'ABIERTA'));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Error cargando cátedras y mesas', 'error');
+    } finally {
+      setExcCatedrasLoading(false);
+      setExcMesasLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (!excOpen) return;
+    void searchExcEstudiantes('');
+    void loadExcCatalogs();
+  }, [excOpen, searchExcEstudiantes, loadExcCatalogs]);
+
+  const excEstOptions = useMemo<SearchableOption[]>(
+    () =>
+      excEstResults.map((st) => ({
+        value: String(st.id),
+        label: `${st.apellido}, ${st.nombre}`,
+        badge: `DNI ${formatDni(st.dni)}`,
+        sublabel:
+          st.carreras.length > 0
+            ? st.carreras.map((c) => `${c.planCodigo} (${c.cohorte})`).join(' · ')
+            : 'Sin carrera asignada',
+        keywords: `${st.dni} ${st.apellido} ${st.nombre} ${st.carreras.map((c) => `${c.planCodigo} ${c.planNombre}`).join(' ')}`,
+      })),
+    [excEstResults],
+  );
+
+  const excCatOptions = useMemo<SearchableOption[]>(
+    () =>
+      excCatedras.map((c) => ({
+        value: String(c.id),
+        label: `UC ${c.materiaNumero} — ${c.materiaNombre}`,
+        badge: `${c.planCodigo} · Com. ${c.comision}`,
+        sublabel: `${c.planNombre} · ${c.cicloLectivo} (${c.cuatrimestre})`,
+        keywords: `${c.materiaNombre} uc ${c.materiaNumero} ${c.planNombre} ${c.planCodigo} comision ${c.comision} ${c.cicloLectivo} ${c.cuatrimestre}`,
+      })),
+    [excCatedras],
+  );
+
+  const excMesaOptions = useMemo<SearchableOption[]>(
+    () =>
+      excMesas.map((m) => ({
+        value: String(m.id),
+        label: `UC ${m.materiaNumero} — ${m.materiaNombre}`,
+        badge: formatDateAR(m.fecha),
+        sublabel: `${m.planNombre} · ${m.llamado}${m.hora ? ` · ${m.hora}` : ''}`,
+        keywords: `${m.materiaNombre} uc ${m.materiaNumero} ${m.planNombre} ${m.planCodigo} ${m.llamado} ${m.fecha} ${formatDateAR(m.fecha)}`,
+      })),
+    [excMesas],
+  );
+
+  const openNuevoEstudianteModal = (fromExcepcion = false) => {
+    setEstModalFromExc(fromExcepcion);
+    setEditingEstId(null);
+    setEDni('');
+    setEApellido('');
+    setENombre('');
+    setEEmail('');
+    setEPlanCodigo(planes[0]?.codigo ?? '');
+    setECohorte(String(new Date().getFullYear()));
+    setEstModalOpen(true);
+  };
+
   const handleExcepcion = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!excEstId) {
+      notify('Seleccioná un estudiante antes de continuar.', 'error');
+      return;
+    }
+    if (excTipo === 'CURSADA' && !excCatId) {
+      notify('Seleccioná una materia / cátedra activa.', 'error');
+      return;
+    }
+    if (excTipo === 'FINAL' && !excMesaId) {
+      notify('Seleccioná una mesa de final abierta.', 'error');
+      return;
+    }
+    setExcSubmitting(true);
     try {
-      await apiFetch('/api/inscripciones/cursada', {
-        method: 'POST',
-        body: JSON.stringify({
-          estudianteId: Number(excEstId),
-          catedraId: Number(excCatId),
-          esExcepcion: true,
-          motivoExcepcion: excMotivo,
-        }),
-      });
-      notify('Inscripción por excepción autorizada y auditada.', 'success');
+      if (excTipo === 'CURSADA') {
+        await apiFetch('/api/inscripciones/cursada', {
+          method: 'POST',
+          body: JSON.stringify({
+            estudianteId: Number(excEstId),
+            catedraId: Number(excCatId),
+            esExcepcion: true,
+            motivoExcepcion: excMotivo.trim(),
+          }),
+        });
+        notify('Inscripción a cursada por excepción autorizada y auditada.', 'success');
+      } else {
+        await apiFetch('/api/inscripciones/final', {
+          method: 'POST',
+          body: JSON.stringify({
+            estudianteId: Number(excEstId),
+            mesaFinalId: Number(excMesaId),
+            esExcepcion: true,
+            motivoExcepcion: excMotivo.trim(),
+          }),
+        });
+        notify('Inscripción a mesa de final por excepción autorizada y auditada.', 'success');
+      }
       setExcOpen(false);
+      setExcEstId('');
+      setExcEstSelected(null);
+      setExcCatId('');
+      setExcMesaId('');
       setExcMotivo('');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Error autorizando excepción', 'error');
+    } finally {
+      setExcSubmitting(false);
     }
   };
 
@@ -357,16 +519,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setEditingEstId(null);
-                  setEDni('');
-                  setEApellido('');
-                  setENombre('');
-                  setEEmail('');
-                  setEPlanCodigo(planes[0]?.codigo ?? '');
-                  setECohorte(String(new Date().getFullYear()));
-                  setEstModalOpen(true);
-                }}
+                onClick={() => openNuevoEstudianteModal(false)}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-[#0D9488]"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -499,147 +652,6 @@ export function SecretariaView({ activeSection, notify }: Props) {
               </tbody>
             </table>
           </div>
-
-          {estModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-              <form
-                onSubmit={async (ev) => {
-                  ev.preventDefault();
-                  setSavingEst(true);
-                  try {
-                    if (editingEstId) {
-                      await apiFetch(`/api/secretaria/estudiantes/${editingEstId}`, {
-                        method: 'PUT',
-                        body: JSON.stringify({
-                          dni: eDni.trim(),
-                          apellido: eApellido.trim(),
-                          nombre: eNombre.trim(),
-                          emailContacto: eEmail.trim() || null,
-                        }),
-                      });
-                      notify('Estudiante actualizado.', 'success');
-                    } else {
-                      await apiFetch('/api/secretaria/estudiantes', {
-                        method: 'POST',
-                        body: JSON.stringify({
-                          dni: eDni.trim(),
-                          apellido: eApellido.trim(),
-                          nombre: eNombre.trim(),
-                          emailContacto: eEmail.trim() || null,
-                          planCodigo: ePlanCodigo || undefined,
-                          cohorte: Number(eCohorte) || new Date().getFullYear(),
-                        }),
-                      });
-                      notify('Estudiante dado de alta.', 'success');
-                    }
-                    setEstModalOpen(false);
-                    await loadEstudiantes();
-                  } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Error guardando estudiante', 'error');
-                  } finally {
-                    setSavingEst(false);
-                  }
-                }}
-                className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
-              >
-                <div className="flex items-center justify-between">
-                  <h4 className="font-display text-base font-bold">
-                    {editingEstId ? 'Editar Estudiante' : 'Nuevo Estudiante'}
-                  </h4>
-                  <button type="button" onClick={() => setEstModalOpen(false)}>
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold">DNI *</label>
-                    <input
-                      type="text"
-                      value={eDni}
-                      onChange={(ev) => setEDni(ev.target.value)}
-                      required
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold">Correo (opcional)</label>
-                    <input
-                      type="email"
-                      value={eEmail}
-                      onChange={(ev) => setEEmail(ev.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold">Apellido *</label>
-                    <input
-                      type="text"
-                      value={eApellido}
-                      onChange={(ev) => setEApellido(ev.target.value)}
-                      required
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-semibold">Nombre *</label>
-                    <input
-                      type="text"
-                      value={eNombre}
-                      onChange={(ev) => setENombre(ev.target.value)}
-                      required
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                    />
-                  </div>
-                </div>
-                {!editingEstId && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold">Carrera inicial</label>
-                      <select
-                        value={ePlanCodigo}
-                        onChange={(ev) => setEPlanCodigo(ev.target.value)}
-                        className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                      >
-                        <option value="">Sin asignar aún</option>
-                        {planes.map((p) => (
-                          <option key={p.codigo} value={p.codigo}>
-                            {p.nombreCorto}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] font-semibold">Cohorte</label>
-                      <input
-                        type="number"
-                        value={eCohorte}
-                        onChange={(ev) => setECohorte(ev.target.value)}
-                        className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                      />
-                    </div>
-                  </div>
-                )}
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEstModalOpen(false)}
-                    className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingEst}
-                    className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
-                  >
-                    Guardar
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
 
           <div className="flex items-center justify-between pt-2 text-xs text-[var(--text-muted)]">
             <span>Página {page} de {totalPages}</span>
@@ -786,39 +798,132 @@ export function SecretariaView({ activeSection, notify }: Props) {
       {/* Exception modal */}
       {excOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <form onSubmit={handleExcepcion} className="siga-card w-full max-w-md space-y-4 p-6">
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-600">
-                Acción Auditada · Secretaría
-              </p>
-              <h3 className="font-display text-xl font-bold">Inscripción por Excepción</h3>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <form onSubmit={handleExcepcion} className="siga-card w-full max-w-lg space-y-4 p-6">
+            <div className="flex items-start justify-between gap-2">
               <div>
-                <label className="mb-1 block text-xs font-semibold">ID Estudiante</label>
-                <input
-                  required
-                  type="number"
-                  value={excEstId}
-                  onChange={(e) => setExcEstId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
-                />
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-600">
+                  Acción Auditada · Secretaría
+                </p>
+                <h3 className="font-display text-xl font-bold">Inscripción por Excepción</h3>
               </div>
+              <button
+                type="button"
+                onClick={() => setExcOpen(false)}
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                aria-label="Cerrar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Selector tipo: Cursada o Mesa de Final */}
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1">
+              <button
+                type="button"
+                onClick={() => setExcTipo('CURSADA')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  excTipo === 'CURSADA'
+                    ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Cursada (Cátedra)
+              </button>
+              <button
+                type="button"
+                onClick={() => setExcTipo('FINAL')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  excTipo === 'FINAL'
+                    ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                Mesa de Final
+              </button>
+            </div>
+
+            {/* Buscador de Estudiante */}
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold">Estudiante *</label>
+                <button
+                  type="button"
+                  onClick={() => openNuevoEstudianteModal(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent)] hover:underline"
+                >
+                  <UserPlus className="h-3 w-3" />+ Registrar alumno nuevo
+                </button>
+              </div>
+              <SearchableSelect
+                size="md"
+                options={excEstOptions}
+                value={excEstId}
+                selectedLabel={excEstSelected?.label}
+                selectedBadge={excEstSelected?.badge}
+                selectedSublabel={excEstSelected?.sublabel}
+                onChange={(val, opt) => {
+                  setExcEstId(val);
+                  setExcEstSelected(
+                    opt ? { label: opt.label, badge: opt.badge, sublabel: opt.sublabel } : null,
+                  );
+                }}
+                onRemoteSearch={searchExcEstudiantes}
+                loading={excEstLoading}
+                clearable
+                clearLabel="Quitar selección"
+                placeholder="Buscar estudiante por DNI, apellido o nombre..."
+                searchPlaceholder="Escribí DNI, apellido o nombre..."
+                emptyText="No se encontraron estudiantes con ese criterio."
+                footerAction={{
+                  label: 'Registrar alumno nuevo',
+                  onClick: () => openNuevoEstudianteModal(true),
+                }}
+                ariaLabel="Buscar estudiante"
+              />
+            </div>
+
+            {/* Buscador de Materia/Cátedra o Mesa de Final */}
+            {excTipo === 'CURSADA' ? (
               <div>
-                <label className="mb-1 block text-xs font-semibold">ID Cátedra</label>
-                <input
-                  required
-                  type="number"
+                <label className="mb-1 block text-xs font-semibold">Materia / Cátedra activa *</label>
+                <SearchableSelect
+                  size="md"
+                  options={excCatOptions}
                   value={excCatId}
-                  onChange={(e) => setExcCatId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
+                  onChange={(val) => setExcCatId(val)}
+                  loading={excCatedrasLoading}
+                  clearable
+                  clearLabel="Quitar selección"
+                  placeholder="Buscar por materia, N° de UC, carrera o comisión..."
+                  searchPlaceholder="Ej. Logística, UC 12, Com. A..."
+                  emptyText="No hay cátedras activas que coincidan."
+                  ariaLabel="Buscar materia o cátedra"
                 />
               </div>
-            </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Mesa de Final abierta *</label>
+                <SearchableSelect
+                  size="md"
+                  options={excMesaOptions}
+                  value={excMesaId}
+                  onChange={(val) => setExcMesaId(val)}
+                  loading={excMesasLoading}
+                  clearable
+                  clearLabel="Quitar selección"
+                  placeholder="Buscar mesa por materia, carrera, fecha o llamado..."
+                  searchPlaceholder="Ej. Matemática, Logística, 15/07..."
+                  emptyText="No hay mesas abiertas que coincidan."
+                  ariaLabel="Buscar mesa de final"
+                />
+              </div>
+            )}
+
             <div>
-              <label className="mb-1 block text-xs font-semibold">Motivo obligatorio</label>
+              <label className="mb-1 block text-xs font-semibold">Motivo obligatorio *</label>
               <textarea
                 required
+                minLength={3}
                 rows={3}
                 placeholder="Ej. Disposición institucional / articulación de mesa adeudada..."
                 value={excMotivo}
@@ -836,9 +941,177 @@ export function SecretariaView({ activeSection, notify }: Props) {
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-[#D97706] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B45309]"
+                disabled={excSubmitting}
+                className="rounded-lg bg-[#D97706] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B45309] disabled:opacity-55"
               >
-                Autorizar excepción
+                {excSubmitting ? 'Autorizando...' : 'Autorizar excepción'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ABM Estudiante modal (z-[60] para poder abrirse sobre el modal de excepción) */}
+      {estModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (ev) => {
+              ev.preventDefault();
+              setSavingEst(true);
+              try {
+                if (editingEstId) {
+                  await apiFetch(`/api/secretaria/estudiantes/${editingEstId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                      dni: eDni.trim(),
+                      apellido: eApellido.trim(),
+                      nombre: eNombre.trim(),
+                      emailContacto: eEmail.trim() || null,
+                    }),
+                  });
+                  notify('Estudiante actualizado.', 'success');
+                } else {
+                  const created = await apiFetch<{ ok: boolean; id: number; dni: string }>(
+                    '/api/secretaria/estudiantes',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        dni: eDni.trim(),
+                        apellido: eApellido.trim(),
+                        nombre: eNombre.trim(),
+                        emailContacto: eEmail.trim() || null,
+                        planCodigo: ePlanCodigo || undefined,
+                        cohorte: Number(eCohorte) || new Date().getFullYear(),
+                      }),
+                    },
+                  );
+                  notify('Estudiante dado de alta.', 'success');
+                  if (estModalFromExc && created?.id) {
+                    const cohorteNum = Number(eCohorte) || new Date().getFullYear();
+                    setExcEstId(String(created.id));
+                    setExcEstSelected({
+                      label: `${eApellido.trim()}, ${eNombre.trim()}`,
+                      badge: `DNI ${formatDni(created.dni || eDni.trim())}`,
+                      sublabel: ePlanCodigo
+                        ? `${ePlanCodigo} (${cohorteNum})`
+                        : 'Sin carrera asignada',
+                    });
+                    setEstModalFromExc(false);
+                    void searchExcEstudiantes(created.dni || eDni.trim());
+                  }
+                }
+                setEstModalOpen(false);
+                await loadEstudiantes();
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Error guardando estudiante', 'error');
+              } finally {
+                setSavingEst(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-display text-base font-bold">
+                {editingEstId ? 'Editar Estudiante' : 'Nuevo Estudiante'}
+              </h4>
+              <button
+                type="button"
+                onClick={() => {
+                  setEstModalOpen(false);
+                  setEstModalFromExc(false);
+                }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">DNI *</label>
+                <input
+                  type="text"
+                  value={eDni}
+                  onChange={(ev) => setEDni(ev.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Correo (opcional)</label>
+                <input
+                  type="email"
+                  value={eEmail}
+                  onChange={(ev) => setEEmail(ev.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Apellido *</label>
+                <input
+                  type="text"
+                  value={eApellido}
+                  onChange={(ev) => setEApellido(ev.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Nombre *</label>
+                <input
+                  type="text"
+                  value={eNombre}
+                  onChange={(ev) => setENombre(ev.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            {!editingEstId && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Carrera inicial</label>
+                  <select
+                    value={ePlanCodigo}
+                    onChange={(ev) => setEPlanCodigo(ev.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  >
+                    <option value="">Sin asignar aún</option>
+                    {planes.map((p) => (
+                      <option key={p.codigo} value={p.codigo}>
+                        {p.nombreCorto}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Cohorte</label>
+                  <input
+                    type="number"
+                    value={eCohorte}
+                    onChange={(ev) => setECohorte(ev.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEstModalOpen(false);
+                  setEstModalFromExc(false);
+                }}
+                className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingEst}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                {savingEst ? 'Guardando...' : estModalFromExc ? 'Crear y seleccionar' : 'Guardar'}
               </button>
             </div>
           </form>

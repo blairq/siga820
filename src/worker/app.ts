@@ -46,6 +46,7 @@ import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
 import { registerMcpRoutes } from './mcp-routes';
 import { registerMesasActasRoutes } from './mesas-actas-routes';
 import { registerOrganigramaRoutes } from './organigrama-routes';
+import { registerResumableUploadRoutes } from './upload-routes';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -4485,6 +4486,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* ---------------------------------------------------------------- */
   registerMesasActasRoutes(app);
   registerOrganigramaRoutes(app);
+  registerResumableUploadRoutes(app);
 
   return app;
 }

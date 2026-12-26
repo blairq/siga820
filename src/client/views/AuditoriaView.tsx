@@ -12,6 +12,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { SearchableSelect } from '../components/SearchableSelect';
 
 interface AuditRow {
   id: number;
@@ -207,18 +208,19 @@ export function AuditoriaView({ notify }: Props) {
                 className="rounded-lg border border-[var(--border)] bg-[var(--bg)] py-1.5 pl-8 pr-3 text-xs outline-none focus:border-[#0D9488]"
               />
             </div>
-            <select
+            <SearchableSelect
               value={accionFilter}
-              onChange={(e) => setAccionFilter(e.target.value)}
-              className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
-            >
-              <option value="">Todas las acciones ({distinctActions.length})</option>
-              {distinctActions.map((act) => (
-                <option key={act} value={act}>
-                  {act}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setAccionFilter(val)}
+              clearable
+              clearLabel={`Todas las acciones (${distinctActions.length})`}
+              placeholder={`Todas las acciones (${distinctActions.length})`}
+              searchPlaceholder="Filtrar acción auditada..."
+              className="min-w-[210px]"
+              options={distinctActions.map((act) => ({
+                value: act,
+                label: act,
+              }))}
+            />
             <button
               type="button"
               onClick={load}

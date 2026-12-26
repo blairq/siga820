@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -34,6 +34,8 @@ import {
 } from '../lib/api';
 import { DocumentScannerModal } from '../components/DocumentScannerModal';
 import { CorrelationMap } from '../components/CorrelationMap';
+import { UploadProgressPanel } from '../components/UploadProgressPanel';
+import { ResumableUploader, type ResumableUploadState } from '../lib/resumable-upload';
 import { ConstanciaPreview } from '../components/ConstanciaPreview';
 import { DocumentacionEstudianteTab } from '../components/DocumentacionEstudianteTab';
 import { CalendarioUnificadoTab } from '../components/CalendarioUnificadoTab';
@@ -128,6 +130,9 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
   const [selectedPlanIdx, setSelectedPlanIdx] = useState(0);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerDocType, setScannerDocType] = useState<string>('DNI_FRENTE');
+  const [uploadState, setUploadState] = useState<ResumableUploadState | null>(null);
+  const uploaderRef = useRef<ResumableUploader | null>(null);
+  const filePickerRef = useRef<HTMLInputElement | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [constancia, setConstancia] = useState<ConstanciaApiResponse | null>(null);
   const [includeEq, setIncludeEq] = useState(false);
@@ -231,19 +236,48 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
     }
   };
 
-  const handlePdfReady = async (file: File, pageCount: number) => {
-    const pdfBase64 = await fileToBase64(file);
-    await apiFetch('/api/documentos', {
-      method: 'POST',
-      body: JSON.stringify({
-        tipoDocumento: scannerDocType,
-        nombreArchivo: file.name,
-        paginas: pageCount,
-        pdfBase64,
-      }),
+  const startResumableDocUpload = async (file: File, tipoDocumento: string, pageCount?: number) => {
+    const uploader = new ResumableUploader({
+      file,
+      target: 'documento_estudiante',
+      metadata: { tipoDocumento, paginas: pageCount ?? 1 },
+      onState: setUploadState,
     });
-    notify(`PDF (${pageCount} pág.) enviado al legajo para validación de Secretaría.`, 'success');
-    await loadData();
+    uploaderRef.current = uploader;
+    try {
+      await uploader.startOrResume();
+      notify(
+        `PDF${pageCount ? ` (${pageCount} pág.)` : ''} verificado (SHA-256) y enviado al legajo.`,
+        'success',
+      );
+      await loadData();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        notify(
+          err instanceof Error
+            ? `${err.message} Podés reanudar sin volver a escanear.`
+            : 'Error de subida. Podés reanudar sin volver a escanear.',
+          'error',
+        );
+      }
+    }
+  };
+
+  const handleResumeDocUpload = async () => {
+    if (!uploaderRef.current) return;
+    try {
+      await uploaderRef.current.startOrResume();
+      notify('Subida reanudada y completada con éxito (SHA-256 verificado).', 'success');
+      await loadData();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        notify(err instanceof Error ? err.message : 'Error reanudando subida', 'error');
+      }
+    }
+  };
+
+  const handlePdfReady = async (file: File, pageCount: number) => {
+    await startResumableDocUpload(file, scannerDocType, pageCount);
   };
 
   if (loading) {
@@ -700,19 +734,51 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                   Mágico B&amp;N y genera un PDF multipágina A4 directo en tu celular antes de subirlo.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setScannerDocType('DNI_FRENTE');
-                  setScannerOpen(true);
-                }}
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#0F2744] shadow-md transition hover:scale-[1.02]"
-              >
-                <Camera className="h-4.5 w-4.5 text-[#0D9488]" />
-                Abrir Escáner
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScannerDocType('DNI_FRENTE');
+                    setScannerOpen(true);
+                  }}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#0F2744] shadow-md transition hover:scale-[1.02]"
+                >
+                  <Camera className="h-4.5 w-4.5 text-[#0D9488]" />
+                  Abrir Escáner
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScannerDocType('DNI_FRENTE');
+                    filePickerRef.current?.click();
+                  }}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/30 bg-white/15 px-4 py-3 text-sm font-bold text-white backdrop-blur transition hover:bg-white/25"
+                >
+                  <FileText className="h-4 w-4" />
+                  Adjuntar PDF
+                </button>
+              </div>
             </div>
           </div>
+
+          <input
+            ref={filePickerRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void startResumableDocUpload(f, scannerDocType);
+              e.target.value = '';
+            }}
+          />
+
+          <UploadProgressPanel
+            state={uploadState}
+            onPause={() => uploaderRef.current?.pause()}
+            onResume={() => void handleResumeDocUpload()}
+            onCancel={() => void uploaderRef.current?.cancel()}
+          />
 
           {/* Art. 12 Checklist */}
           <div className="siga-card p-5">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -28,7 +28,10 @@ import {
   PlanResumen,
 } from '../lib/api';
 import { navigateHash, useHashRoute } from '../lib/hash-router';
+import { SearchableSelect } from './SearchableSelect';
 import { DocumentScannerModal } from './DocumentScannerModal';
+import { UploadProgressPanel } from './UploadProgressPanel';
+import { ResumableUploader, type ResumableUploadState } from '../lib/resumable-upload';
 
 interface MesaListRow {
   id: number;
@@ -198,6 +201,8 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   const [actaLibro, setActaLibro] = useState('');
   const [actaFolio, setActaFolio] = useState('');
   const [uploadingActa, setUploadingActa] = useState(false);
+  const [actaUploadState, setActaUploadState] = useState<ResumableUploadState | null>(null);
+  const actaUploaderRef = useRef<ResumableUploader | null>(null);
 
   // Asignar coordinador (solo Admin)
   const [coordUserId, setCoordUserId] = useState('');
@@ -384,19 +389,51 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   const handleUploadActaFile = async (file: File) => {
     if (!selectedMesaId) return;
     setUploadingActa(true);
+    const uploader = new ResumableUploader({
+      file,
+      target: 'acta_final',
+      metadata: {
+        mesaId: selectedMesaId,
+        numeroActa: actaNumero.trim() || undefined,
+        libro: actaLibro.trim() || undefined,
+        folio: actaFolio.trim() || undefined,
+      },
+      onState: setActaUploadState,
+    });
+    actaUploaderRef.current = uploader;
     try {
-      const fd = new FormData();
-      fd.append('archivo', file);
-      if (actaNumero.trim()) fd.append('numeroActa', actaNumero.trim());
-      if (actaLibro.trim()) fd.append('libro', actaLibro.trim());
-      if (actaFolio.trim()) fd.append('folio', actaFolio.trim());
-      await apiUploadFormData(`/api/mesas-final/${selectedMesaId}/actas`, fd, 'POST');
-      notify('Acta de examen final guardada correctamente.', 'success');
+      await uploader.startOrResume();
+      notify('Acta de examen final verificada (SHA-256) y guardada correctamente.', 'success');
       setActaNumero('');
       await loadDetalle(selectedMesaId);
       await loadList();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Error subiendo acta', 'error');
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        notify(
+          err instanceof Error
+            ? `${err.message} Podés reanudar sin volver a escanear el acta.`
+            : 'Error subiendo acta. Podés reanudar sin volver a escanear.',
+          'error',
+        );
+      }
+    } finally {
+      setUploadingActa(false);
+    }
+  };
+
+  const handleResumeActaUpload = async () => {
+    if (!actaUploaderRef.current || !selectedMesaId) return;
+    setUploadingActa(true);
+    try {
+      await actaUploaderRef.current.startOrResume();
+      notify('Subida del acta reanudada y completada (SHA-256 verificado).', 'success');
+      setActaNumero('');
+      await loadDetalle(selectedMesaId);
+      await loadList();
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        notify(err instanceof Error ? err.message : 'Error reanudando acta', 'error');
+      }
     } finally {
       setUploadingActa(false);
     }
@@ -538,6 +575,13 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                   </div>
                 )}
               </div>
+
+              <UploadProgressPanel
+                state={actaUploadState}
+                onPause={() => actaUploaderRef.current?.pause()}
+                onResume={() => void handleResumeActaUpload()}
+                onCancel={() => void actaUploaderRef.current?.cancel()}
+              />
 
               {detalle.permisos.puedeCargarActa && (
                 <div className="grid gap-2.5 sm:grid-cols-3">
@@ -870,17 +914,20 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
               }}
               className="flex flex-wrap items-center gap-2"
             >
-              <select
+              <SearchableSelect
                 value={coordUserId}
-                onChange={(e) => setCoordUserId(e.target.value)}
-                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs"
-              >
-                {usuarios.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.nombre} ({u.rol})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setCoordUserId(val)}
+                placeholder="Buscar usuario..."
+                searchPlaceholder="Nombre, email o rol..."
+                className="min-w-[220px]"
+                options={usuarios.map((u) => ({
+                  value: String(u.id),
+                  label: u.nombre,
+                  badge: u.rol,
+                  sublabel: u.email,
+                  keywords: `${u.nombre} ${u.email} ${u.rol}`,
+                }))}
+              />
               <select
                 value={coordPlanId}
                 onChange={(e) => setCoordPlanId(e.target.value)}
@@ -945,18 +992,19 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
           ))}
         </select>
 
-        <select
+        <SearchableSelect
           value={materiaFilter}
-          onChange={(e) => setMateriaFilter(e.target.value)}
-          className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs"
-        >
-          <option value="">Todas las materias (historial completo)</option>
-          {materiasInMesas.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
+          onChange={(val) => setMateriaFilter(val)}
+          clearable
+          clearLabel="Todas las materias (historial completo)"
+          placeholder="Todas las materias (historial completo)"
+          searchPlaceholder="Filtrar materia por nombre o UC..."
+          className="min-w-[240px]"
+          options={materiasInMesas.map(([id, label]) => ({
+            value: String(id),
+            label,
+          }))}
+        />
 
         <select
           value={estadoFilter}
@@ -1110,17 +1158,18 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Materia</label>
-                <select
+                <SearchableSelect
                   value={newMateriaId}
-                  onChange={(e) => setNewMateriaId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  {(newPlanDetalle?.materias ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.anio}° · UC {m.numero} — {m.nombre}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewMateriaId(val)}
+                  placeholder="Seleccionar materia..."
+                  searchPlaceholder="Buscar por UC, año o nombre..."
+                  options={(newPlanDetalle?.materias ?? []).map((m) => ({
+                    value: String(m.id),
+                    label: `UC ${m.numero} — ${m.nombre}`,
+                    badge: `${m.anio}° Año`,
+                    keywords: `uc ${m.numero} ${m.anio} ${m.nombre}`,
+                  }))}
+                />
               </div>
             </div>
             <div>
@@ -1167,48 +1216,48 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Presidente Tribunal</label>
-                <select
+                <SearchableSelect
                   value={newPresId}
-                  onChange={(e) => setNewPresId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  <option value="">Sin asignar</option>
-                  {docentes.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.nombreCompleto}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewPresId(val)}
+                  clearable
+                  clearLabel="Sin asignar"
+                  placeholder="Sin asignar"
+                  searchPlaceholder="Buscar docente..."
+                  options={docentes.map((d) => ({
+                    value: String(d.id),
+                    label: d.nombreCompleto,
+                  }))}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Vocal 1</label>
-                <select
+                <SearchableSelect
                   value={newVoc1Id}
-                  onChange={(e) => setNewVoc1Id(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  <option value="">Sin asignar</option>
-                  {docentes.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.nombreCompleto}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewVoc1Id(val)}
+                  clearable
+                  clearLabel="Sin asignar"
+                  placeholder="Sin asignar"
+                  searchPlaceholder="Buscar docente..."
+                  options={docentes.map((d) => ({
+                    value: String(d.id),
+                    label: d.nombreCompleto,
+                  }))}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Vocal 2</label>
-                <select
+                <SearchableSelect
                   value={newVoc2Id}
-                  onChange={(e) => setNewVoc2Id(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  <option value="">Sin asignar</option>
-                  {docentes.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.nombreCompleto}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewVoc2Id(val)}
+                  clearable
+                  clearLabel="Sin asignar"
+                  placeholder="Sin asignar"
+                  searchPlaceholder="Buscar docente..."
+                  options={docentes.map((d) => ({
+                    value: String(d.id),
+                    label: d.nombreCompleto,
+                  }))}
+                />
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

@@ -25,6 +25,7 @@ import {
   ProgramaMateriaRow,
   TipoEventoCalendario,
 } from '../lib/api';
+import { SearchableSelect } from './SearchableSelect';
 
 export type GestionMode = 'programas' | 'institucional' | 'academica' | 'calendario';
 
@@ -186,17 +187,18 @@ function ProgramasAbmPanel({
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold">Unidad Curricular</label>
-              <select
+              <SearchableSelect
                 value={materiaId}
-                onChange={(e) => setMateriaId(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-              >
-                {(planDetalle?.materias ?? []).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.anio}° Año · UC {m.numero} — {m.nombre}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setMateriaId(val)}
+                placeholder="Seleccionar unidad curricular..."
+                searchPlaceholder="Buscar por UC, año o nombre..."
+                options={(planDetalle?.materias ?? []).map((m) => ({
+                  value: String(m.id),
+                  label: `UC ${m.numero} — ${m.nombre}`,
+                  badge: `${m.anio}° Año`,
+                  keywords: `uc ${m.numero} ${m.anio} ${m.nombre}`,
+                }))}
+              />
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-semibold">Ciclo Lectivo</label>

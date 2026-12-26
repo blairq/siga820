@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, PlanDetalle, PlanResumen } from '../lib/api';
 import { navigateHash, useHashRoute } from '../lib/hash-router';
+import { SearchableSelect } from './SearchableSelect';
 
 interface Props {
   canEdit: boolean;
@@ -692,19 +693,20 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                       <option value="2">2° Año completo</option>
                     </select>
                   ) : (
-                    <select
+                    <SearchableSelect
                       value={cReqMatId}
-                      onChange={(e) => setCReqMatId(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                    >
-                      {detalle.materias
+                      onChange={(val) => setCReqMatId(val)}
+                      placeholder="Seleccionar materia correlativa..."
+                      searchPlaceholder="Buscar por UC, año o nombre..."
+                      options={detalle.materias
                         .filter((x) => x.id !== correlMat.id)
-                        .map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.anio}° Año · UC {x.numero} — {x.nombre}
-                          </option>
-                        ))}
-                    </select>
+                        .map((x) => ({
+                          value: String(x.id),
+                          label: `UC ${x.numero} — ${x.nombre}`,
+                          badge: `${x.anio}° Año`,
+                          keywords: `uc ${x.numero} ${x.anio} ${x.nombre}`,
+                        }))}
+                    />
                   )}
                   <div className="flex justify-end">
                     <button

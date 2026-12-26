@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { SearchableSelect } from './SearchableSelect';
 
 type CategoriaCargo =
   | 'GOBIERNO'
@@ -566,20 +567,22 @@ export function OrganigramaView({ notify }: Props) {
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Depende de (cargo superior)</label>
-                <select
+                <SearchableSelect
                   value={parentId}
-                  onChange={(e) => setParentId(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  <option value="">Nivel superior (raíz)</option>
-                  {cargos
+                  onChange={(val) => setParentId(val)}
+                  clearable
+                  clearLabel="Nivel superior (raíz)"
+                  placeholder="Nivel superior (raíz)"
+                  searchPlaceholder="Buscar cargo superior..."
+                  options={cargos
                     .filter((c) => c.id !== editingId)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombreCargo}
-                      </option>
-                    ))}
-                </select>
+                    .map((c) => ({
+                      value: String(c.id),
+                      label: c.nombreCargo,
+                      sublabel: c.titularNombre || undefined,
+                      keywords: `${c.nombreCargo} ${c.titularNombre ?? ''}`,
+                    }))}
+                />
               </div>
             </div>
 
@@ -618,18 +621,21 @@ export function OrganigramaView({ notify }: Props) {
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Usuario del sistema (autocompleta nombre y email)</label>
-                <select
+                <SearchableSelect
                   value={usuarioId}
-                  onChange={(e) => handleUserSelect(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                >
-                  <option value="">Sin vincular a cuenta / Carga manual</option>
-                  {(data?.usuariosDisponibles ?? []).map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.nombre} ({u.email}) · {u.rol}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => handleUserSelect(val)}
+                  clearable
+                  clearLabel="Sin vincular a cuenta / Carga manual"
+                  placeholder="Sin vincular a cuenta / Carga manual"
+                  searchPlaceholder="Buscar por nombre, correo o rol..."
+                  options={(data?.usuariosDisponibles ?? []).map((u) => ({
+                    value: String(u.id),
+                    label: u.nombre,
+                    badge: u.rol,
+                    sublabel: u.email,
+                    keywords: `${u.nombre} ${u.email} ${u.rol}`,
+                  }))}
+                />
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>

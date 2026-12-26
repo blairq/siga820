@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import https from 'node:https';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
@@ -19,6 +22,61 @@ const DIST_CLIENT_DIR = path.join(ROOT_DIR, 'dist/client');
 
 const isPreview = process.argv.includes('--preview');
 const port = Number.parseInt(process.env.PORT ?? '8787', 10) || 8787;
+const httpsPort = Number.parseInt(process.env.HTTPS_PORT ?? '8443', 10) || 8443;
+
+function getLanIpv4Addresses(): string[] {
+  const ips: string[] = [];
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    for (const info of list ?? []) {
+      if (info.family === 'IPv4' && !info.internal) ips.push(info.address);
+    }
+  }
+  return ips;
+}
+
+function ensureSelfSignedLanCert(): { key: string; cert: string; ips: string[] } | null {
+  try {
+    const certDir = path.join(DATA_DIR, 'certs');
+    fs.mkdirSync(certDir, { recursive: true });
+    const keyPath = path.join(certDir, 'siga820-lan.key');
+    const certPath = path.join(certDir, 'siga820-lan.crt');
+    const ips = getLanIpv4Addresses();
+    const sanEntries = ['DNS:localhost', 'IP:127.0.0.1', ...ips.map((ip) => `IP:${ip}`)].join(',');
+
+    if (!fs.existsSync(keyPath) || !fs.existsSync(certPath)) {
+      execFileSync(
+        'openssl',
+        [
+          'req',
+          '-x509',
+          '-newkey',
+          'rsa:2048',
+          '-sha256',
+          '-days',
+          '365',
+          '-nodes',
+          '-keyout',
+          keyPath,
+          '-out',
+          certPath,
+          '-subj',
+          '/CN=SIGA 820 Local LAN/O=ISET 820 Trelew',
+          '-addext',
+          `subjectAltName=${sanEntries}`,
+        ],
+        { stdio: 'ignore' },
+      );
+    }
+    return {
+      key: fs.readFileSync(keyPath, 'utf-8'),
+      cert: fs.readFileSync(certPath, 'utf-8'),
+      ips,
+    };
+  } catch {
+    return null;
+  }
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -265,25 +323,47 @@ async function main() {
     ASSETS: assetsFetcher,
   };
 
+  const fetchHandler = async (request: Request) => {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/') && assetsFetcher) {
+      return assetsFetcher.fetch(request);
+    }
+    return app.fetch(request, env);
+  };
+
   serve(
     {
-      fetch: async (request) => {
-        const url = new URL(request.url);
-        if (!url.pathname.startsWith('/api/') && assetsFetcher) {
-          return assetsFetcher.fetch(request);
-        }
-        return app.fetch(request, env);
-      },
+      fetch: fetchHandler,
       port,
       hostname: '0.0.0.0',
     },
     (info) => {
       console.log(
-        `[SIGA 820] ${isPreview ? 'Preview (API + SPA)' : 'Dev API'} escuchando en http://localhost:${info.port}`,
+        `[SIGA 820] ${isPreview ? 'Preview (API + SPA)' : 'Dev API'} HTTP en http://localhost:${info.port}`,
       );
       console.log(`[SIGA 820] SQLite local: ${DB_PATH} | AUTH_MODE=${env.AUTH_MODE}`);
     },
   );
+
+  // Levantar también HTTPS en LAN (:8443) para habilitar cámara (getUserMedia) en celulares y navegadores
+  const tls = ensureSelfSignedLanCert();
+  if (tls) {
+    serve(
+      {
+        fetch: fetchHandler,
+        port: httpsPort,
+        hostname: '0.0.0.0',
+        createServer: https.createServer,
+        serverOptions: { key: tls.key, cert: tls.cert },
+      },
+      (info) => {
+        const lanUrls = tls.ips.map((ip) => `https://${ip}:${info.port}`).join(' | ');
+        console.log(
+          `[SIGA 820] HTTPS (Cámara habilitada) en https://localhost:${info.port}${lanUrls ? ` | ${lanUrls}` : ''}`,
+        );
+      },
+    );
+  }
 
   const shutdown = () => {
     try {
