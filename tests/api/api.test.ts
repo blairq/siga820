@@ -611,6 +611,11 @@ describe('SIGA 820 API Integration Tests', () => {
             fecha: '2025-11-20',
           },
         ],
+        rbacPermisos: [
+          { rol: 'DOCENTE' as const, permiso: 'estadisticas:ver', habilitado: true },
+          // Violación de guardrail: AUDITORIA es solo lectura -> debe omitirse con advertencia
+          { rol: 'AUDITORIA' as const, permiso: 'calificaciones:cargar', habilitado: true },
+        ],
       };
 
       // SECRETARIA rechazada
@@ -633,6 +638,8 @@ describe('SIGA 820 API Integration Tests', () => {
           inscripcionesNuevas: number;
           calificacionesValidas: number;
           calificacionesOmitidas: number;
+          rbacPermisosValidos: number;
+          rbacPermisosOmitidos: number;
         };
       };
       expect(dryJson.mode).toBe('dry-run');
@@ -641,6 +648,8 @@ describe('SIGA 820 API Integration Tests', () => {
       expect(dryJson.resumen.inscripcionesNuevas).toBe(1);
       expect(dryJson.resumen.calificacionesValidas).toBe(1);
       expect(dryJson.resumen.calificacionesOmitidas).toBe(1);
+      expect(dryJson.resumen.rbacPermisosValidos).toBe(1);
+      expect(dryJson.resumen.rbacPermisosOmitidos).toBe(1);
 
       // Verificar que dry-run NO mutó la BD
       const checkBefore = await api('GET', '/api/secretaria/estudiantes?q=40555666', {
@@ -659,11 +668,15 @@ describe('SIGA 820 API Integration Tests', () => {
         inscripcionesInsertadas: number;
         calificacionesInsertadas: number;
         calificacionesOmitidasInvalidas: number;
+        rbacPermisosAplicados: number;
+        rbacPermisosOmitidos: number;
       };
       expect(a1.estudiantesInsertados).toBe(1);
       expect(a1.inscripcionesInsertadas).toBe(1);
       expect(a1.calificacionesInsertadas).toBe(1);
       expect(a1.calificacionesOmitidasInvalidas).toBe(1);
+      expect(a1.rbacPermisosAplicados).toBe(1);
+      expect(a1.rbacPermisosOmitidos).toBe(1);
 
       // Segundo apply idempotente -> no duplica nada
       const apply2 = await api('POST', '/api/admin/seed-import', {

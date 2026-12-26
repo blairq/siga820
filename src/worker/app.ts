@@ -646,12 +646,19 @@ const seedImportCalificacionSchema = z.object({
   observaciones: z.string().trim().max(500).nullable().optional(),
 });
 
+const seedImportRbacPermisoSchema = z.object({
+  rol: z.enum(['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']),
+  permiso: z.string().trim().min(3).max(80),
+  habilitado: z.boolean(),
+});
+
 const seedImportRequestSchema = z.object({
   mode: z.enum(['dry-run', 'apply']).optional().default('dry-run'),
   source: z.string().trim().max(200).optional(),
   estudiantes: z.array(seedImportEstudianteSchema).max(5000).optional().default([]),
   inscripciones: z.array(seedImportInscripcionSchema).max(10000).optional().default([]),
   calificaciones: z.array(seedImportCalificacionSchema).max(50000).optional().default([]),
+  rbacPermisos: z.array(seedImportRbacPermisoSchema).max(500).optional().default([]),
 });
 
 /* ------------------------------------------------------------------ */
@@ -3390,8 +3397,31 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       );
     }
 
-    const { mode, source, estudiantes, inscripciones, calificaciones } = parsed.data;
+    const { mode, source, estudiantes, inscripciones, calificaciones, rbacPermisos } = parsed.data;
     const advertencias: string[] = [];
+
+    // Validar reglas RBAC incluidas en la seed (si existen)
+    let rbacPermisosOmitidos = 0;
+    const validRbacPermisos: Array<{ rol: RolRBAC; permiso: PermisoCodigo; habilitado: boolean }> = [];
+    for (const r of rbacPermisos) {
+      const code = r.permiso as PermisoCodigo;
+      if (!PERMISO_BY_CODIGO.has(code)) {
+        rbacPermisosOmitidos += 1;
+        advertencias.push(`Permiso RBAC desconocido omitido: "${r.permiso}" (${r.rol}).`);
+        continue;
+      }
+      const lock = getPermissionLockState(r.rol, code);
+      if (lock.locked && r.habilitado !== lock.forcedValue) {
+        rbacPermisosOmitidos += 1;
+        advertencias.push(
+          `Permiso RBAC protegido por guardrail omitido (${r.rol} · ${code}): ${lock.reason ?? ''}`,
+        );
+        continue;
+      }
+      if (!lock.locked) {
+        validRbacPermisos.push({ rol: r.rol, permiso: code, habilitado: r.habilitado });
+      }
+    }
 
     // Cargar catálogos de planes y materias en memoria para máxima velocidad en D1
     const [planesRes, materiasRes, existingEstRes] = await Promise.all([
@@ -3561,13 +3591,15 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
 
       return c.json({
         mode: 'dry-run',
-        valid: calificacionesOmitidas === 0,
+        valid: calificacionesOmitidas === 0 && rbacPermisosOmitidos === 0,
         resumen: {
           estudiantesNuevos,
           estudiantesExistentes,
           inscripcionesNuevas,
           calificacionesValidas: validCalificaciones.length,
           calificacionesOmitidas,
+          rbacPermisosValidos: validRbacPermisos.length,
+          rbacPermisosOmitidos,
           porCarrera,
         },
         advertencias: advertencias.slice(0, 200),
@@ -3745,6 +3777,24 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       calificacionesInsertadas += 1;
     }
 
+    let rbacPermisosAplicados = 0;
+    if (validRbacPermisos.length > 0) {
+      await ensureRbacTable(c.env.DB);
+      for (const r of validRbacPermisos) {
+        await c.env.DB.prepare(
+          `INSERT INTO rbac_rol_permisos (rol, permiso, habilitado, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+           ON CONFLICT(rol, permiso) DO UPDATE SET
+             habilitado = excluded.habilitado,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`,
+        )
+          .bind(r.rol, r.permiso, r.habilitado ? 1 : 0, user?.userId ?? null)
+          .run();
+        rbacPermisosAplicados += 1;
+      }
+    }
+
     await writeAudit(c, {
       accion: 'IMPORTACION_SEED_DATA',
       entidad: 'sistema',
@@ -3758,6 +3808,8 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         calificacionesInsertadas,
         calificacionesOmitidasDuplicadas,
         calificacionesOmitidasInvalidas: calificacionesOmitidas,
+        rbacPermisosAplicados,
+        rbacPermisosOmitidos,
       },
     });
 
@@ -3771,6 +3823,8 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       calificacionesInsertadas,
       calificacionesOmitidasDuplicadas,
       calificacionesOmitidasInvalidas: calificacionesOmitidas,
+      rbacPermisosAplicados,
+      rbacPermisosOmitidos,
       porCarrera,
       advertencias: advertencias.slice(0, 200),
       advertenciasTotal: advertencias.length,

@@ -369,12 +369,19 @@ export interface SeedImportCalificacion {
   observaciones?: string | null;
 }
 
+export interface SeedImportRbacPermiso {
+  rol: RolUsuario;
+  permiso: string;
+  habilitado: boolean;
+}
+
 export interface SeedImportStats {
   totalFilasLeidas: number;
   estudiantesUnicos: number;
   estudiantesMultiCarrera: number;
   inscripcionesValidas: number;
   calificacionesValidas: number;
+  rbacPermisos?: number;
   erroresDetectados: number;
   erroresPorTipo: Record<string, number>;
   porCarrera: Record<
@@ -399,6 +406,7 @@ export interface SeedImportPayload {
   estudiantes: SeedImportEstudiante[];
   inscripciones: SeedImportInscripcion[];
   calificaciones: SeedImportCalificacion[];
+  rbacPermisos?: SeedImportRbacPermiso[];
 }
 
 export interface SeedPlanesSummary {
@@ -419,6 +427,7 @@ export interface SeedDemoSummary {
   mesasFinal: number;
   calificaciones: number;
   documentos: number;
+  rbacPermisos: number;
 }
 
 export interface SeedImportResult {
@@ -428,5 +437,6 @@ export interface SeedImportResult {
   inscripcionesOmitidas: number;
   calificacionesInsertadas: number;
   calificacionesOmitidasDuplicadas: number;
+  rbacPermisosAplicados: number;
   errores: string[];
 }

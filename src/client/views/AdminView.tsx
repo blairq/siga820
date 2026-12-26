@@ -54,6 +54,11 @@ interface SeedPayload {
     ausente?: boolean;
     fecha?: string | null;
   }>;
+  rbacPermisos?: Array<{
+    rol: RolUsuario;
+    permiso: string;
+    habilitado: boolean;
+  }>;
 }
 
 interface DryRunResult {
@@ -65,6 +70,8 @@ interface DryRunResult {
     inscripcionesNuevas: number;
     calificacionesValidas: number;
     calificacionesOmitidas: number;
+    rbacPermisosValidos?: number;
+    rbacPermisosOmitidos?: number;
     porCarrera: Record<string, { inscripciones: number; calificaciones: number }>;
   };
   advertencias: string[];
@@ -78,6 +85,7 @@ interface ApplyAggregate {
   calificacionesInsertadas: number;
   calificacionesOmitidasDuplicadas: number;
   calificacionesOmitidasInvalidas: number;
+  rbacPermisosAplicados?: number;
 }
 
 interface Props {
@@ -171,6 +179,7 @@ export function AdminView({ activeSection, notify }: Props) {
           estudiantes: seedPayload.estudiantes,
           inscripciones: seedPayload.inscripciones ?? [],
           calificaciones: seedPayload.calificaciones ?? [],
+          rbacPermisos: seedPayload.rbacPermisos ?? [],
         }),
       });
       setDryRunResult(res);
@@ -198,6 +207,7 @@ export function AdminView({ activeSection, notify }: Props) {
       calificacionesInsertadas: 0,
       calificacionesOmitidasDuplicadas: 0,
       calificacionesOmitidasInvalidas: 0,
+      rbacPermisosAplicados: 0,
     };
 
     try {
@@ -215,6 +225,7 @@ export function AdminView({ activeSection, notify }: Props) {
             estudiantes: chunkEsts,
             inscripciones: chunkInscs,
             calificaciones: chunkCals,
+            rbacPermisos: i === 0 ? (seedPayload.rbacPermisos ?? []) : [],
           }),
         });
 
@@ -224,6 +235,7 @@ export function AdminView({ activeSection, notify }: Props) {
         agg.calificacionesInsertadas += res.calificacionesInsertadas ?? 0;
         agg.calificacionesOmitidasDuplicadas += res.calificacionesOmitidasDuplicadas ?? 0;
         agg.calificacionesOmitidasInvalidas += res.calificacionesOmitidasInvalidas ?? 0;
+        agg.rbacPermisosAplicados = (agg.rbacPermisosAplicados ?? 0) + (res.rbacPermisosAplicados ?? 0);
 
         setImportProgress(Math.round(((i + 1) / totalChunks) * 100));
       }
@@ -274,6 +286,10 @@ export function AdminView({ activeSection, notify }: Props) {
           ausente: false,
           fecha: '2026-11-25',
         },
+      ],
+      rbacPermisos: [
+        { rol: 'ESTUDIANTE', permiso: 'planes:ver', habilitado: true },
+        { rol: 'DOCENTE', permiso: 'calificaciones:cargar', habilitado: true },
       ],
     };
     const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
@@ -359,6 +375,11 @@ export function AdminView({ activeSection, notify }: Props) {
                 <strong>{seedPayload.estudiantes.length.toLocaleString('es-AR')}</strong> estudiantes ·{' '}
                 <strong>{(seedPayload.inscripciones?.length ?? 0).toLocaleString('es-AR')}</strong> inscripciones ·{' '}
                 <strong>{(seedPayload.calificaciones?.length ?? 0).toLocaleString('es-AR')}</strong> calificaciones
+                {seedPayload.rbacPermisos && seedPayload.rbacPermisos.length > 0 ? (
+                  <>
+                    {' '}· <strong>{seedPayload.rbacPermisos.length}</strong> reglas RBAC
+                  </>
+                ) : null}
               </p>
             ) : (
               <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -421,13 +442,14 @@ export function AdminView({ activeSection, notify }: Props) {
                   Sin cambios en DB aún
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {[
                   { label: 'Estudiantes nuevos', v: dryRunResult.resumen.estudiantesNuevos },
                   { label: 'Ya existentes', v: dryRunResult.resumen.estudiantesExistentes },
                   { label: 'Inscripciones nuevas', v: dryRunResult.resumen.inscripcionesNuevas },
                   { label: 'Notas válidas', v: dryRunResult.resumen.calificacionesValidas },
                   { label: 'Notas omitidas', v: dryRunResult.resumen.calificacionesOmitidas },
+                  { label: 'Reglas RBAC válidas', v: dryRunResult.resumen.rbacPermisosValidos ?? 0 },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-3">
                     <p className="font-display text-xl font-bold">{m.v.toLocaleString('es-AR')}</p>
@@ -472,7 +494,7 @@ export function AdminView({ activeSection, notify }: Props) {
               <h3 className="flex items-center gap-2 font-display text-lg font-bold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-5 w-5" /> Importación aplicada y auditada
               </h3>
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs">
                 <div className="rounded-lg bg-[var(--surface)] p-3">
                   <p className="font-mono text-lg font-bold">{applySummary.estudiantesInsertados}</p>
                   <p className="text-[var(--text-muted)]">Estudiantes insertados</p>
@@ -488,6 +510,10 @@ export function AdminView({ activeSection, notify }: Props) {
                 <div className="rounded-lg bg-[var(--surface)] p-3">
                   <p className="font-mono text-lg font-bold">{applySummary.calificacionesOmitidasDuplicadas}</p>
                   <p className="text-[var(--text-muted)]">Duplicadas omitidas</p>
+                </div>
+                <div className="rounded-lg bg-[var(--surface)] p-3">
+                  <p className="font-mono text-lg font-bold">{applySummary.rbacPermisosAplicados ?? 0}</p>
+                  <p className="text-[var(--text-muted)]">Reglas RBAC aplicadas</p>
                 </div>
               </div>
             </div>

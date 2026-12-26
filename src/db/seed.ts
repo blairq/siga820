@@ -1,5 +1,13 @@
 import type { D1Database } from '@cloudflare/workers-types';
 import {
+  ALL_PERMISO_CODIGOS,
+  buildDefaultMatrix,
+  getPermissionLockState,
+  PERMISO_BY_CODIGO,
+  RBAC_ROLES_ORDER,
+  type PermisoCodigo,
+} from '../domain/rbac';
+import {
   TODOS_LOS_PLANES,
   expandCorrelatividades,
 } from '../planes/index';
@@ -18,9 +26,64 @@ import {
 import type {
   SeedDemoSummary,
   SeedImportPayload,
+  SeedImportRbacPermiso,
   SeedImportResult,
   SeedPlanesSummary,
 } from './types';
+
+export async function seedRbacPermisos(
+  db: D1Database,
+  customPermisos?: readonly SeedImportRbacPermiso[],
+  actorUserId: number | null = null
+): Promise<number> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS rbac_rol_permisos (
+        rol TEXT NOT NULL CHECK (rol IN ('ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA')),
+        permiso TEXT NOT NULL,
+        habilitado INTEGER NOT NULL CHECK (habilitado IN (0, 1)),
+        updated_by INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (rol, permiso)
+      )`
+    )
+    .run();
+
+  const entries: SeedImportRbacPermiso[] = [];
+  if (customPermisos && customPermisos.length > 0) {
+    for (const item of customPermisos) {
+      const code = item.permiso as PermisoCodigo;
+      if (!PERMISO_BY_CODIGO.has(code)) continue;
+      const lock = getPermissionLockState(item.rol, code);
+      if (lock.locked) continue;
+      entries.push({ rol: item.rol, permiso: code, habilitado: Boolean(item.habilitado) });
+    }
+  } else {
+    const matrix = buildDefaultMatrix();
+    for (const rol of RBAC_ROLES_ORDER) {
+      for (const permiso of ALL_PERMISO_CODIGOS) {
+        entries.push({ rol, permiso, habilitado: Boolean(matrix[rol][permiso]) });
+      }
+    }
+  }
+
+  if (entries.length === 0) return 0;
+
+  const stmts = entries.map((e) =>
+    db
+      .prepare(
+        `INSERT INTO rbac_rol_permisos (rol, permiso, habilitado, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         ON CONFLICT(rol, permiso) DO UPDATE SET
+           habilitado = excluded.habilitado,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .bind(e.rol, e.permiso, e.habilitado ? 1 : 0, actorUserId)
+  );
+  await runInBatches(db, stmts);
+  return entries.length;
+}
 
 const BATCH_SIZE = 50;
 
@@ -585,7 +648,10 @@ export async function seedDemoData(db: D1Database): Promise<SeedDemoSummary> {
     documentosInsertados++;
   }
 
-  // 10. Registro inicial de auditoría
+  // 10. Matriz RBAC por defecto (5 roles × 23 permisos = 115 reglas)
+  const rbacPermisos = await seedRbacPermisos(db, undefined, adminUserId);
+
+  // 11. Registro inicial de auditoría
   const existingAudit = await db
     .prepare(
       "SELECT id FROM auditoria WHERE accion = 'SEED_DEMO_INICIAL' LIMIT 1"
@@ -603,6 +669,7 @@ export async function seedDemoData(db: D1Database): Promise<SeedDemoSummary> {
           planes: planesSummary.planes,
           estudiantesDemo: DEMO_ESTUDIANTES.length,
           docentesDemo: DEMO_DOCENTES.length,
+          rbacPermisos,
         })
       )
       .run();
@@ -620,6 +687,7 @@ export async function seedDemoData(db: D1Database): Promise<SeedDemoSummary> {
     mesasFinal: DEMO_MESAS_FINAL.length,
     calificaciones: calificacionesInsertadas,
     documentos: documentosInsertados,
+    rbacPermisos,
   };
 }
 
@@ -641,6 +709,7 @@ export async function importRealSeedPayload(
     inscripcionesOmitidas: 0,
     calificacionesInsertadas: 0,
     calificacionesOmitidasDuplicadas: 0,
+    rbacPermisosAplicados: 0,
     errores: [],
   };
 
@@ -842,6 +911,14 @@ export async function importRealSeedPayload(
   }
   await runInBatches(db, calStmts);
 
+  if (payload.rbacPermisos && payload.rbacPermisos.length > 0) {
+    result.rbacPermisosAplicados = await seedRbacPermisos(
+      db,
+      payload.rbacPermisos,
+      actorUserId
+    );
+  }
+
   await db
     .prepare(
       `INSERT INTO auditoria (usuario_id, accion, entidad, entidad_id, detalle_json, ip_o_origen)
@@ -856,6 +933,7 @@ export async function importRealSeedPayload(
         inscripcionesInsertadas: result.inscripcionesInsertadas,
         calificacionesInsertadas: result.calificacionesInsertadas,
         calificacionesOmitidasDuplicadas: result.calificacionesOmitidasDuplicadas,
+        rbacPermisosAplicados: result.rbacPermisosAplicados,
       })
     )
     .run();

@@ -770,6 +770,7 @@ def extract_seed_data(
         por_carrera[sheet_name] = stats_carrera
 
     estudiantes_multi = sum(1 for s in carreras_por_dni.values() if len(s) > 1)
+    rbac_permisos = build_default_rbac_seed()
 
     payload = {
         "version": "1.0",
@@ -781,6 +782,7 @@ def extract_seed_data(
             "estudiantesMultiCarrera": estudiantes_multi,
             "inscripcionesValidas": len(inscripciones_by_key),
             "calificacionesValidas": len(calificaciones),
+            "rbacPermisos": len(rbac_permisos),
             "erroresDetectados": len(errors),
             "erroresPorTipo": dict(sorted(errores_por_tipo.items())),
             "porCarrera": por_carrera,
@@ -789,15 +791,105 @@ def extract_seed_data(
         "estudiantes": list(estudiantes_by_dni.values()),
         "inscripciones": list(inscripciones_by_key.values()),
         "calificaciones": calificaciones,
+        "rbacPermisos": rbac_permisos,
     }
     return payload, errors
+
+
+RBAC_ALL_PERMISOS: tuple[str, ...] = (
+    "trayectoria:ver_propia",
+    "trayectoria:ver_todos",
+    "planes:ver",
+    "constancia:emitir",
+    "cursadas:inscribir",
+    "finales:inscribir",
+    "inscripciones:excepcion",
+    "ventanas:gestionar",
+    "catedras:ver",
+    "docente_privacidad:editar",
+    "calificaciones:cargar",
+    "docentes_contacto:ver_completo",
+    "documentos:subir",
+    "documentos:ver_todos",
+    "documentos:validar",
+    "estudiantes:gestionar",
+    "mesas:gestionar",
+    "estadisticas:ver",
+    "auditoria:ver",
+    "usuarios:gestionar",
+    "catedras:administrar",
+    "sistema:seed_y_backup",
+    "rbac:gestionar",
+)
+
+RBAC_DEFAULT_ROLE_PERMISSIONS: dict[str, set[str]] = {
+    "ESTUDIANTE": {
+        "trayectoria:ver_propia",
+        "planes:ver",
+        "constancia:emitir",
+        "cursadas:inscribir",
+        "finales:inscribir",
+        "documentos:subir",
+    },
+    "DOCENTE": {
+        "planes:ver",
+        "catedras:ver",
+        "docente_privacidad:editar",
+        "calificaciones:cargar",
+    },
+    "SECRETARIA": {
+        "trayectoria:ver_todos",
+        "planes:ver",
+        "constancia:emitir",
+        "cursadas:inscribir",
+        "finales:inscribir",
+        "inscripciones:excepcion",
+        "ventanas:gestionar",
+        "catedras:ver",
+        "calificaciones:cargar",
+        "docentes_contacto:ver_completo",
+        "documentos:subir",
+        "documentos:ver_todos",
+        "documentos:validar",
+        "estudiantes:gestionar",
+        "mesas:gestionar",
+        "estadisticas:ver",
+        "auditoria:ver",
+    },
+    "ADMIN": set(RBAC_ALL_PERMISOS),
+    "AUDITORIA": {
+        "trayectoria:ver_todos",
+        "planes:ver",
+        "constancia:emitir",
+        "catedras:ver",
+        "docentes_contacto:ver_completo",
+        "documentos:ver_todos",
+        "estadisticas:ver",
+        "auditoria:ver",
+    },
+}
+
+
+def build_default_rbac_seed() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for rol, granted in RBAC_DEFAULT_ROLE_PERMISSIONS.items():
+        for perm in RBAC_ALL_PERMISOS:
+            rows.append(
+                {
+                    "rol": rol,
+                    "permiso": perm,
+                    "habilitado": perm in granted,
+                }
+            )
+    return rows
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Genera data/seed-data-real.json y data/reporte-errores.csv desde el ZIP oficial."
     )
-    parser.add_argument("--zip", type=Path, default=DEFAULT_ZIP)
+    parser.add_argument("--zip", "--input", dest="zip_path", type=Path, default=DEFAULT_ZIP)
+    parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--out-json", type=Path, default=DEFAULT_OUT_JSON)
     parser.add_argument("--out-csv", type=Path, default=DEFAULT_OUT_CSV)
     parser.add_argument(
@@ -807,12 +899,15 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    payload, errors = extract_seed_data(args.zip, anonymize=args.anonymize)
+    out_json = (args.out_dir / "seed-data-real.json") if args.out_dir else args.out_json
+    out_csv = (args.out_dir / "reporte-errores.csv") if args.out_dir else args.out_csv
 
-    args.out_json.parent.mkdir(parents=True, exist_ok=True)
-    args.out_csv.parent.mkdir(parents=True, exist_ok=True)
+    payload, errors = extract_seed_data(args.zip_path, anonymize=args.anonymize)
 
-    with args.out_json.open("w", encoding="utf-8") as f:
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
+
+    with out_json.open("w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
     fieldnames = [
@@ -825,14 +920,14 @@ def main() -> None:
         "valor_crudo",
         "detalle",
     ]
-    with args.out_csv.open("w", encoding="utf-8", newline="") as f:
+    with out_csv.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(errors)
 
     # Imprimir únicamente estadísticas agregadas (CERO PII en stdout)
-    print(f"✔ Generado: {args.out_json}")
-    print(f"✔ Generado: {args.out_csv}")
+    print(f"✔ Generado: {out_json}")
+    print(f"✔ Generado: {out_csv}")
     print(json.dumps(payload["stats"], ensure_ascii=False, indent=2))
 
 
