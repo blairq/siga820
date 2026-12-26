@@ -149,6 +149,86 @@ export function CorrelationMap({ materias, planNombre, onSelectMateria }: Props)
         )}
       </div>
 
+      {/* Panel de detalle SIEMPRE visible y fijo arriba al scrollear */}
+      <div className="sticky top-[4.25rem] z-10 rounded-2xl border border-[#0D9488]/40 bg-[var(--surface)]/95 p-4 shadow-md backdrop-blur-md">
+        {selected ? (
+          <>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  UC {selected.numero} · {selected.anio}° Año · {selected.regimen}
+                  {selected.notaFinal !== null ? ` · Nota: ${selected.notaFinal}` : ''}
+                </span>
+                <h4 className="font-display text-base font-bold text-[var(--text)] sm:text-lg">
+                  {selected.nombre}
+                </h4>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold text-[var(--text)]">
+                  Estado: {selected.estado}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNum(null)}
+                  className="rounded-lg border border-[var(--border)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]"
+                >
+                  Limpiar
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Para cursar
+                </p>
+                {selected.cursar.habilitada ? (
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-4 w-4" /> Habilitada para cursar
+                  </p>
+                ) : (
+                  <ul className="mt-1.5 space-y-1 text-xs text-rose-600 dark:text-rose-400">
+                    {selected.cursar.faltantes.map((f, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{f.motivo}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  Para aprobar (Final)
+                </p>
+                {selected.final.habilitada ? (
+                  <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-4 w-4" /> Habilitada para mesa de final
+                  </p>
+                ) : (
+                  <ul className="mt-1.5 space-y-1 text-xs text-amber-800 dark:text-amber-300">
+                    {selected.final.faltantes.map((f, i) => (
+                      <li key={i} className="flex items-start gap-1.5">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{f.motivo}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center gap-2.5 text-xs text-[var(--text-muted)]">
+            <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <span>
+              <strong>Detalle de materia:</strong> tocá cualquier unidad curricular del mapa para ver acá al instante sus requisitos para cursar y para rendir final.
+            </span>
+          </div>
+        )}
+      </div>
+
       {/* 3-Year Column Board */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {[1, 2, 3].map((year) => (
@@ -250,67 +330,6 @@ export function CorrelationMap({ materias, planNombre, onSelectMateria }: Props)
           </div>
         ))}
       </div>
-
-      {/* Selected Subject Detail Drawer */}
-      {selected && (
-        <div className="siga-card animate-fade-up border-[#0D9488]/40 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-                UC {selected.numero} · {selected.anio}° Año · {selected.regimen}
-              </span>
-              <h4 className="font-display text-lg font-bold text-[var(--text)]">
-                {selected.nombre}
-              </h4>
-            </div>
-            <span className="rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold text-[var(--text)]">
-              Estado: {selected.estado}
-            </span>
-          </div>
-
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Para cursar
-              </p>
-              {selected.cursar.habilitada ? (
-                <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" /> Habilitada para cursar
-                </p>
-              ) : (
-                <ul className="mt-1.5 space-y-1 text-xs text-rose-600 dark:text-rose-400">
-                  {selected.cursar.faltantes.map((f, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>{f.motivo}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/60 p-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Para aprobar (Final)
-              </p>
-              {selected.final.habilitada ? (
-                <p className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" /> Habilitada para mesa de final
-                </p>
-              ) : (
-                <ul className="mt-1.5 space-y-1 text-xs text-amber-800 dark:text-amber-300">
-                  {selected.final.faltantes.map((f, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>{f.motivo}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
