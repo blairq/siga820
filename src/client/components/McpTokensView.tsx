@@ -39,11 +39,16 @@ interface CreatedTokenResponse {
 }
 
 const SCOPE_LABELS: Record<string, string> = {
-  'read:catalog': 'Leer planes y catálogo',
-  'write:planes': 'Crear planes y materias',
-  'write:catedras': 'Gestionar cátedras',
-  'write:calendario': 'Crear eventos de calendario',
-  'write:documentos': 'Publicar documentación',
+  'read:catalog': 'Leer catálogo, padrón, mesas y organigrama',
+  'write:planes': 'Crear planes DCI y materias',
+  'write:catedras': 'Gestionar cátedras y horarios',
+  'write:calendario': 'Crear eventos de calendario y ventanas',
+  'write:documentos': 'Publicar documentación institucional/académica',
+  'write:estudiantes': 'Bedelía: alta de estudiantes e inscripción multi-carrera',
+  'write:mesas': 'Mesas de final, plazos y coordinadores de carrera',
+  'write:organigrama': 'Editar organigrama institucional (ROM 138/14)',
+  'write:calificaciones': 'Cargar calificaciones RAM (append-only)',
+  'write:usuarios': 'Usuarios, multi-rol y matriz RBAC (solo Admin)',
   'read:auditoria': 'Ver bitácora de auditoría',
   'admin:setup': 'Instalación: FUSE, Google Drive, DB y logs (solo Admin)',
 };

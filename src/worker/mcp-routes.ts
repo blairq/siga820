@@ -8,8 +8,18 @@
 
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { requireRoles } from './auth';
-import type { AppVars, Env } from './env';
+import {
+  buildRamSnapshotForCondicion,
+  getPermissionLockState,
+  PERMISO_BY_CODIGO,
+  validarCalificacionRAM,
+  type CondicionCalificacion,
+  type InstanciaCalificacion,
+  type PermisoCodigo,
+  type RolRBAC,
+} from '../domain';
+import { ensureRbacTable, ensureUserRbacTables, requireRoles } from './auth';
+import type { AppVars, Env, RolUsuario } from './env';
 import { triggerAutoSyncForAllConnected } from './gcal-sync';
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -25,6 +35,11 @@ export const MCP_AVAILABLE_SCOPES = [
   'write:catedras',
   'write:calendario',
   'write:documentos',
+  'write:estudiantes',
+  'write:mesas',
+  'write:organigrama',
+  'write:calificaciones',
+  'write:usuarios',
   'read:auditoria',
   'admin:setup',
 ] as const;
@@ -225,6 +240,291 @@ const MCP_TOOLS: McpToolDef[] = [
         urlExterna: { type: 'string' },
       },
       required: ['ambito', 'titulo', 'urlExterna'],
+    },
+  },
+  {
+    name: 'siga_list_estudiantes',
+    description: 'Busca y lista estudiantes del padrón con sus carreras inscriptas.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: 'Filtro por DNI, apellido, nombre o correo' },
+        planCodigo: { type: 'string', description: 'Código de plan opcional' },
+        limit: { type: 'integer', description: 'Máximo 100 (default 25)' },
+      },
+    },
+  },
+  {
+    name: 'siga_create_estudiante',
+    description:
+      'Da de alta un estudiante, opcionalmente crea/vincula su cuenta institucional y lo inscribe en una carrera inicial.',
+    requiredScope: 'write:estudiantes',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        dni: { type: 'string' },
+        apellido: { type: 'string' },
+        nombre: { type: 'string' },
+        emailContacto: { type: 'string' },
+        planCodigo: { type: 'string' },
+        cohorte: { type: 'integer' },
+        crearUsuario: { type: 'boolean', description: 'Crear/vincular cuenta en tabla usuarios' },
+      },
+      required: ['dni', 'apellido', 'nombre'],
+    },
+  },
+  {
+    name: 'siga_inscribir_estudiante_carrera',
+    description: 'Inscribe un estudiante existente en una carrera adicional (Bedelía / multi-carrera).',
+    requiredScope: 'write:estudiantes',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        estudianteId: { type: 'integer' },
+        planCodigo: { type: 'string' },
+        cohorte: { type: 'integer' },
+        estado: { type: 'string', enum: ['REGULAR', 'EGRESADO', 'PASE', 'BAJA', 'REINCORPORADO'] },
+      },
+      required: ['estudianteId', 'planCodigo'],
+    },
+  },
+  {
+    name: 'siga_list_usuarios',
+    description: 'Lista usuarios institucionales con su rol principal, roles adicionales y permisos individuales.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rol: { type: 'string', enum: ['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA'] },
+      },
+    },
+  },
+  {
+    name: 'siga_create_usuario',
+    description: 'Crea un usuario institucional (solo tokens ADMIN con scope write:usuarios).',
+    requiredScope: 'write:usuarios',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        email: { type: 'string' },
+        nombre: { type: 'string' },
+        rol: { type: 'string', enum: ['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA'] },
+        activo: { type: 'boolean' },
+      },
+      required: ['email', 'nombre', 'rol'],
+    },
+  },
+  {
+    name: 'siga_set_usuario_accesos',
+    description:
+      'Asigna múltiples roles adicionales (licencias/suplencias) y permisos individuales (grant/revoke) a un usuario.',
+    requiredScope: 'write:usuarios',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        usuarioId: { type: 'integer' },
+        rolesExtra: {
+          type: 'array',
+          items: { type: 'string', enum: ['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA'] },
+        },
+        overrides: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              permiso: { type: 'string' },
+              habilitado: { type: 'boolean' },
+            },
+            required: ['permiso', 'habilitado'],
+          },
+        },
+      },
+      required: ['usuarioId'],
+    },
+  },
+  {
+    name: 'siga_set_rbac_rol_permiso',
+    description: 'Activa o desactiva un permiso en la matriz RBAC para un rol (respetando guardrails).',
+    requiredScope: 'write:usuarios',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rol: { type: 'string', enum: ['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA'] },
+        permiso: { type: 'string' },
+        habilitado: { type: 'boolean' },
+      },
+      required: ['rol', 'permiso', 'habilitado'],
+    },
+  },
+  {
+    name: 'siga_list_catedras',
+    description: 'Lista cátedras activas con su plan, materia y ciclo lectivo.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planCodigo: { type: 'string' },
+        cicloLectivo: { type: 'integer' },
+      },
+    },
+  },
+  {
+    name: 'siga_create_catedra',
+    description: 'Crea una cátedra/comisión para una materia de un plan y opcionalmente carga horarios semanales.',
+    requiredScope: 'write:catedras',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planCodigo: { type: 'string' },
+        materiaNumero: { type: 'integer' },
+        cicloLectivo: { type: 'integer' },
+        comision: { type: 'string' },
+        horarios: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              diaSemana: { type: 'integer', description: '1=Lunes .. 6=Sábado' },
+              horaInicio: { type: 'string', description: 'HH:MM' },
+              horaFin: { type: 'string', description: 'HH:MM' },
+              aula: { type: 'string' },
+            },
+            required: ['diaSemana', 'horaInicio', 'horaFin'],
+          },
+        },
+      },
+      required: ['planCodigo', 'materiaNumero', 'cicloLectivo'],
+    },
+  },
+  {
+    name: 'siga_list_mesas',
+    description: 'Lista mesas de examen final con fechas, plazos de inscripción/baja y cantidad de inscriptos.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planCodigo: { type: 'string' },
+        estado: { type: 'string', enum: ['ABIERTA', 'CERRADA', 'FINALIZADA'] },
+      },
+    },
+  },
+  {
+    name: 'siga_create_mesa',
+    description: 'Abre una mesa de examen final con plazos configurables de inscripción y baja.',
+    requiredScope: 'write:mesas',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planCodigo: { type: 'string' },
+        materiaNumero: { type: 'integer' },
+        fecha: { type: 'string', description: 'YYYY-MM-DD' },
+        hora: { type: 'string', description: 'HH:MM' },
+        llamado: { type: 'string' },
+        aula: { type: 'string' },
+        diasLimiteInscripcion: { type: 'integer' },
+        diasLimiteBaja: { type: 'integer' },
+      },
+      required: ['planCodigo', 'materiaNumero', 'fecha', 'llamado'],
+    },
+  },
+  {
+    name: 'siga_asignar_coordinador',
+    description: 'Asigna o desactiva un coordinador de carrera sobre un plan de estudio.',
+    requiredScope: 'write:mesas',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        usuarioId: { type: 'integer' },
+        planCodigo: { type: 'string' },
+        activo: { type: 'boolean' },
+      },
+      required: ['usuarioId', 'planCodigo'],
+    },
+  },
+  {
+    name: 'siga_get_organigrama',
+    description: 'Consulta los cargos del Organigrama Institucional (ROM Res. ST N° 138/14).',
+    requiredScope: 'read:catalog',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_upsert_organigrama_cargo',
+    description: 'Crea o edita un cargo del Organigrama Institucional y vincula titular/correo.',
+    requiredScope: 'write:organigrama',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'Omitir para crear; indicar para editar' },
+        parentId: { type: 'integer' },
+        nombreCargo: { type: 'string' },
+        categoria: { type: 'string' },
+        titularNombre: { type: 'string' },
+        titularEmail: { type: 'string' },
+        descripcion: { type: 'string' },
+      },
+      required: ['nombreCargo'],
+    },
+  },
+  {
+    name: 'siga_create_ventana',
+    description: 'Crea y habilita una ventana de inscripción (CURSADA o FINAL).',
+    requiredScope: 'write:calendario',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nombre: { type: 'string' },
+        tipo: { type: 'string', enum: ['CURSADA', 'FINAL'] },
+        planCodigo: { type: 'string' },
+        fechaInicio: { type: 'string', description: 'YYYY-MM-DD' },
+        fechaFin: { type: 'string', description: 'YYYY-MM-DD' },
+        activa: { type: 'boolean' },
+      },
+      required: ['nombre', 'tipo', 'fechaInicio', 'fechaFin'],
+    },
+  },
+  {
+    name: 'siga_cargar_calificacion',
+    description:
+      'Registra una calificación append-only validada según RAM Chubut guardando snapshot inmutable de la condición RAM.',
+    requiredScope: 'write:calificaciones',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        estudianteId: { type: 'integer' },
+        planCodigo: { type: 'string' },
+        materiaNumero: { type: 'integer' },
+        instancia: { type: 'string', enum: ['CURSADA', 'FINAL', 'EQUIVALENCIA', 'COLOQUIO'] },
+        condicion: {
+          type: 'string',
+          enum: [
+            'Promocionada',
+            'Regular',
+            'Aprobada',
+            'Libre',
+            'Libre por inasistencias',
+            'Desaprobada',
+            'Equivalencia',
+            'Cursando',
+          ],
+        },
+        nota: { type: 'number' },
+        ausente: { type: 'boolean' },
+        fecha: { type: 'string', description: 'YYYY-MM-DD' },
+        observaciones: { type: 'string' },
+      },
+      required: ['estudianteId', 'planCodigo', 'materiaNumero', 'instancia', 'condicion'],
     },
   },
   {
@@ -451,20 +751,21 @@ export function registerMcpRoutes(
     }
 
     const d = parsed.data;
-    // AUDITORIA nunca puede recibir scopes de escritura
+    // AUDITORIA nunca puede recibir scopes de escritura; ADMIN exclusivo para admin:setup y write:usuarios
+    const adminOnlyScopes = new Set<McpScope>(['admin:setup', 'write:usuarios']);
     const defaultScopes: McpScope[] =
       d.rol === 'AUDITORIA'
         ? ['read:catalog', 'read:auditoria']
         : d.rol === 'ADMIN'
           ? [...MCP_AVAILABLE_SCOPES]
-          : MCP_AVAILABLE_SCOPES.filter((s) => s !== 'admin:setup');
+          : MCP_AVAILABLE_SCOPES.filter((s) => !adminOnlyScopes.has(s));
     const requestedScopes = d.scopes ?? defaultScopes;
     const effectiveScopes =
       d.rol === 'AUDITORIA'
         ? requestedScopes.filter((s) => s.startsWith('read:'))
         : d.rol === 'ADMIN'
           ? requestedScopes
-          : requestedScopes.filter((s) => s !== 'admin:setup');
+          : requestedScopes.filter((s) => !adminOnlyScopes.has(s));
 
     const { raw, prefix } = generateRawMcpToken();
     const hash = await sha256Hex(raw);
@@ -803,6 +1104,526 @@ export function registerMcpRoutes(
               detalle: { ambito, titulo: args.titulo },
             });
             return okTool({ ok: true, id: newId });
+          }
+
+          case 'siga_list_estudiantes': {
+            const q = String(args.q ?? '').trim();
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const limit = Math.min(100, Math.max(1, Number(args.limit ?? 25) || 25));
+            const conds: string[] = [];
+            const params: unknown[] = [];
+            if (q) {
+              const like = `%${q}%`;
+              conds.push(`(e.dni LIKE ? OR e.apellido LIKE ? OR e.nombre LIKE ? OR COALESCE(e.email_contacto,'') LIKE ?)`);
+              params.push(like, like, like, like);
+            }
+            if (planCodigo) {
+              conds.push(
+                `EXISTS (SELECT 1 FROM inscripciones_carrera ic JOIN planes_estudio p ON p.id = ic.plan_id WHERE ic.estudiante_id = e.id AND p.codigo = ?)`,
+              );
+              params.push(planCodigo);
+            }
+            const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+            const { results } = await c.env.DB.prepare(
+              `SELECT e.id, e.dni, e.apellido, e.nombre, e.email_contacto,
+                      (SELECT GROUP_CONCAT(p.codigo || ':' || ic.cohorte, ', ')
+                       FROM inscripciones_carrera ic JOIN planes_estudio p ON p.id = ic.plan_id
+                       WHERE ic.estudiante_id = e.id) AS carreras
+               FROM estudiantes e ${where} ORDER BY e.apellido ASC, e.nombre ASC LIMIT ?`,
+            )
+              .bind(...params, limit)
+              .all();
+            return okTool({ estudiantes: results ?? [] });
+          }
+
+          case 'siga_create_estudiante': {
+            const dni = String(args.dni ?? '').replace(/\D/g, '').trim();
+            const apellido = String(args.apellido ?? '').trim();
+            const nombre = String(args.nombre ?? '').trim();
+            const emailContacto = args.emailContacto ? String(args.emailContacto).trim().toLowerCase() : null;
+            if (dni.length < 6 || !apellido || !nombre) {
+              return okTool({ error: 'dni (>=6 dígitos), apellido y nombre son obligatorios.' });
+            }
+            let usuarioId: number | null = null;
+            if (args.crearUsuario && emailContacto) {
+              const exU = await c.env.DB.prepare(`SELECT id FROM usuarios WHERE LOWER(email) = ? LIMIT 1`)
+                .bind(emailContacto)
+                .first<{ id: number }>();
+              if (exU) usuarioId = exU.id;
+              else {
+                const uIns = await c.env.DB.prepare(
+                  `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, 'ESTUDIANTE', 1)`,
+                )
+                  .bind(emailContacto, `${nombre} ${apellido}`.trim())
+                  .run();
+                usuarioId = Number(uIns.meta.last_row_id);
+              }
+            }
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO estudiantes (usuario_id, dni, apellido, nombre, email_contacto, condicion_ingreso, trayecto_introductorio)
+               VALUES (?, ?, ?, ?, ?, 'SECUNDARIO_COMPLETO', 1)`,
+            )
+              .bind(usuarioId, dni, apellido, nombre, emailContacto)
+              .run();
+            const estId = Number(ins.meta.last_row_id);
+            if (args.planCodigo) {
+              const plan = await c.env.DB.prepare(`SELECT id FROM planes_estudio WHERE codigo = ? LIMIT 1`)
+                .bind(String(args.planCodigo).trim())
+                .first<{ id: number }>();
+              if (plan) {
+                await c.env.DB.prepare(
+                  `INSERT INTO inscripciones_carrera (estudiante_id, plan_id, cohorte, estado, fecha_inscripcion)
+                   VALUES (?, ?, ?, 'REGULAR', ?)`,
+                )
+                  .bind(estId, plan.id, Number(args.cohorte ?? new Date().getUTCFullYear()), new Date().toISOString().slice(0, 10))
+                  .run();
+              }
+            }
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_ESTUDIANTE',
+              entidad: 'estudiantes',
+              entidadId: estId,
+              detalle: { dni, apellido, nombre, usuarioId },
+            });
+            return okTool({ ok: true, id: estId, dni, usuarioId });
+          }
+
+          case 'siga_inscribir_estudiante_carrera': {
+            const estId = Number(args.estudianteId);
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const cohorte = Number(args.cohorte ?? new Date().getUTCFullYear());
+            const estado = String(args.estado ?? 'REGULAR');
+            const plan = await c.env.DB.prepare(`SELECT id, nombre_corto FROM planes_estudio WHERE codigo = ? LIMIT 1`)
+              .bind(planCodigo)
+              .first<{ id: number; nombre_corto: string }>();
+            if (!plan) return okTool({ error: `Plan "${planCodigo}" no encontrado.` });
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO inscripciones_carrera (estudiante_id, plan_id, cohorte, estado, fecha_inscripcion)
+               VALUES (?, ?, ?, ?, ?)`,
+            )
+              .bind(estId, plan.id, cohorte, estado, new Date().toISOString().slice(0, 10))
+              .run();
+            const icId = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_INSCRIPCION_CARRERA',
+              entidad: 'inscripciones_carrera',
+              entidadId: icId,
+              detalle: { estId, planCodigo, cohorte, estado },
+            });
+            return okTool({ ok: true, inscripcionCarreraId: icId, planCodigo, cohorte });
+          }
+
+          case 'siga_list_usuarios': {
+            await ensureUserRbacTables(c.env.DB);
+            const rol = args.rol ? String(args.rol) : null;
+            const { results } = rol
+              ? await c.env.DB.prepare(
+                  `SELECT id, email, nombre, rol, activo FROM usuarios WHERE rol = ? ORDER BY nombre ASC`,
+                )
+                  .bind(rol)
+                  .all()
+              : await c.env.DB.prepare(
+                  `SELECT id, email, nombre, rol, activo FROM usuarios ORDER BY rol ASC, nombre ASC`,
+                ).all();
+            return okTool({ usuarios: results ?? [] });
+          }
+
+          case 'siga_create_usuario': {
+            const email = String(args.email ?? '').trim().toLowerCase();
+            const nombre = String(args.nombre ?? '').trim();
+            const rol = String(args.rol ?? 'DOCENTE');
+            const activo = args.activo === false ? 0 : 1;
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, ?, ?)`,
+            )
+              .bind(email, nombre, rol, activo)
+              .run();
+            const uid = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_USUARIO',
+              entidad: 'usuarios',
+              entidadId: uid,
+              detalle: { email, rol },
+            });
+            return okTool({ ok: true, id: uid, email, rol });
+          }
+
+          case 'siga_set_usuario_accesos': {
+            await ensureUserRbacTables(c.env.DB);
+            const uid = Number(args.usuarioId);
+            const u = await c.env.DB.prepare(`SELECT id, rol FROM usuarios WHERE id = ? LIMIT 1`)
+              .bind(uid)
+              .first<{ id: number; rol: RolUsuario }>();
+            if (!u) return okTool({ error: 'Usuario no encontrado.' });
+            const rolesExtra = Array.isArray(args.rolesExtra)
+              ? (args.rolesExtra as RolUsuario[]).filter((r) => r !== u.rol)
+              : [];
+            const overrides = Array.isArray(args.overrides)
+              ? (args.overrides as Array<{ permiso: string; habilitado: boolean }>).filter((o) =>
+                  PERMISO_BY_CODIGO.has(o.permiso as PermisoCodigo),
+                )
+              : [];
+            await c.env.DB.prepare(`DELETE FROM usuario_roles WHERE usuario_id = ?`).bind(uid).run();
+            for (const r of new Set(rolesExtra)) {
+              await c.env.DB.prepare(`INSERT INTO usuario_roles (usuario_id, rol) VALUES (?, ?)`)
+                .bind(uid, r)
+                .run();
+            }
+            await c.env.DB.prepare(`DELETE FROM usuario_permisos WHERE usuario_id = ?`).bind(uid).run();
+            for (const ov of overrides) {
+              await c.env.DB.prepare(
+                `INSERT INTO usuario_permisos (usuario_id, permiso, habilitado, updated_by) VALUES (?, ?, ?, ?)`,
+              )
+                .bind(uid, ov.permiso, ov.habilitado ? 1 : 0, tokenRow.creado_por)
+                .run();
+            }
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_SET_USUARIO_ACCESOS',
+              entidad: 'usuarios',
+              entidadId: uid,
+              detalle: { rolesExtra, overridesCount: overrides.length },
+            });
+            return okTool({ ok: true, usuarioId: uid, rolesExtra, overridesCount: overrides.length });
+          }
+
+          case 'siga_set_rbac_rol_permiso': {
+            await ensureRbacTable(c.env.DB);
+            const rol = String(args.rol ?? '') as RolRBAC;
+            const permiso = String(args.permiso ?? '') as PermisoCodigo;
+            const habilitado = Boolean(args.habilitado);
+            const lock = getPermissionLockState(rol, permiso);
+            if (lock.locked) {
+              return okTool({ ok: false, error: lock.reason ?? 'Permiso bloqueado por guardrail.' });
+            }
+            await c.env.DB.prepare(
+              `INSERT INTO rbac_rol_permisos (rol, permiso, habilitado, updated_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(rol, permiso) DO UPDATE SET habilitado = excluded.habilitado, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`,
+            )
+              .bind(rol, permiso, habilitado ? 1 : 0, tokenRow.creado_por)
+              .run();
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_RBAC_UPDATE',
+              entidad: 'rbac_rol_permisos',
+              entidadId: `${rol}:${permiso}`,
+              detalle: { rol, permiso, habilitado },
+            });
+            return okTool({ ok: true, rol, permiso, habilitado });
+          }
+
+          case 'siga_list_catedras': {
+            const conds: string[] = [];
+            const params: unknown[] = [];
+            if (args.planCodigo) {
+              conds.push(`p.codigo = ?`);
+              params.push(String(args.planCodigo).trim());
+            }
+            if (args.cicloLectivo) {
+              conds.push(`cat.ciclo_lectivo = ?`);
+              params.push(Number(args.cicloLectivo));
+            }
+            const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+            const { results } = await c.env.DB.prepare(
+              `SELECT cat.id, p.codigo AS plan_codigo, m.numero AS materia_numero, m.nombre AS materia_nombre,
+                      cat.ciclo_lectivo, cat.comision, cat.activa
+               FROM catedras cat
+               JOIN planes_estudio p ON p.id = cat.plan_id
+               JOIN materias m ON m.id = cat.materia_id
+               ${where}
+               ORDER BY cat.ciclo_lectivo DESC, p.codigo ASC, m.numero ASC LIMIT 100`,
+            )
+              .bind(...params)
+              .all();
+            return okTool({ catedras: results ?? [] });
+          }
+
+          case 'siga_create_catedra': {
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const matNum = Number(args.materiaNumero);
+            const ciclo = Number(args.cicloLectivo ?? new Date().getUTCFullYear());
+            const comision = String(args.comision ?? 'Única').trim();
+            const mat = await c.env.DB.prepare(
+              `SELECT m.id, m.plan_id FROM materias m JOIN planes_estudio p ON p.id = m.plan_id WHERE p.codigo = ? AND m.numero = ? LIMIT 1`,
+            )
+              .bind(planCodigo, matNum)
+              .first<{ id: number; plan_id: number }>();
+            if (!mat) return okTool({ error: `Materia #${matNum} del plan "${planCodigo}" no encontrada.` });
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO catedras (plan_id, materia_id, ciclo_lectivo, comision, activa) VALUES (?, ?, ?, ?, 1)`,
+            )
+              .bind(mat.plan_id, mat.id, ciclo, comision)
+              .run();
+            const catId = Number(ins.meta.last_row_id);
+            if (Array.isArray(args.horarios)) {
+              for (const h of args.horarios as Array<{ diaSemana: number; horaInicio: string; horaFin: string; aula?: string }>) {
+                await c.env.DB.prepare(
+                  `INSERT INTO catedra_horarios (catedra_id, dia_semana, hora_inicio, hora_fin, aula) VALUES (?, ?, ?, ?, ?)`,
+                )
+                  .bind(catId, Number(h.diaSemana), String(h.horaInicio), String(h.horaFin), h.aula ?? null)
+                  .run();
+              }
+            }
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_CATEDRA',
+              entidad: 'catedras',
+              entidadId: catId,
+              detalle: { planCodigo, materiaNumero: matNum, ciclo, comision },
+            });
+            return okTool({ ok: true, id: catId });
+          }
+
+          case 'siga_list_mesas': {
+            const conds: string[] = [];
+            const params: unknown[] = [];
+            if (args.planCodigo) {
+              conds.push(`p.codigo = ?`);
+              params.push(String(args.planCodigo).trim());
+            }
+            if (args.estado) {
+              conds.push(`mf.estado = ?`);
+              params.push(String(args.estado));
+            }
+            const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+            const { results } = await c.env.DB.prepare(
+              `SELECT mf.id, p.codigo AS plan_codigo, m.numero AS materia_numero, m.nombre AS materia_nombre,
+                      mf.fecha, mf.hora, mf.llamado, mf.estado, mf.dias_limite_inscripcion, mf.dias_limite_baja,
+                      (SELECT COUNT(*) FROM inscripciones_final inf WHERE inf.mesa_final_id = mf.id AND inf.estado != 'BAJA') AS inscriptos
+               FROM mesas_final mf
+               JOIN planes_estudio p ON p.id = mf.plan_id
+               JOIN materias m ON m.id = mf.materia_id
+               ${where}
+               ORDER BY mf.fecha DESC LIMIT 100`,
+            )
+              .bind(...params)
+              .all();
+            return okTool({ mesas: results ?? [] });
+          }
+
+          case 'siga_create_mesa': {
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const matNum = Number(args.materiaNumero);
+            const mat = await c.env.DB.prepare(
+              `SELECT m.id, m.plan_id FROM materias m JOIN planes_estudio p ON p.id = m.plan_id WHERE p.codigo = ? AND m.numero = ? LIMIT 1`,
+            )
+              .bind(planCodigo, matNum)
+              .first<{ id: number; plan_id: number }>();
+            if (!mat) return okTool({ error: `Materia #${matNum} del plan "${planCodigo}" no encontrada.` });
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO mesas_final (plan_id, materia_id, fecha, hora, llamado, aula, estado, dias_limite_inscripcion, dias_limite_baja)
+               VALUES (?, ?, ?, ?, ?, ?, 'ABIERTA', ?, ?)`,
+            )
+              .bind(
+                mat.plan_id,
+                mat.id,
+                String(args.fecha),
+                String(args.hora ?? '18:00'),
+                String(args.llamado),
+                args.aula ? String(args.aula) : null,
+                Number(args.diasLimiteInscripcion ?? 2),
+                Number(args.diasLimiteBaja ?? 1),
+              )
+              .run();
+            const mesaId = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_MESA',
+              entidad: 'mesas_final',
+              entidadId: mesaId,
+              detalle: { planCodigo, materiaNumero: matNum, fecha: args.fecha, llamado: args.llamado },
+            });
+            return okTool({ ok: true, id: mesaId });
+          }
+
+          case 'siga_asignar_coordinador': {
+            const uid = Number(args.usuarioId);
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const activo = args.activo === false ? 0 : 1;
+            const plan = await c.env.DB.prepare(`SELECT id FROM planes_estudio WHERE codigo = ? LIMIT 1`)
+              .bind(planCodigo)
+              .first<{ id: number }>();
+            if (!plan) return okTool({ error: `Plan "${planCodigo}" no encontrado.` });
+            await c.env.DB.prepare(
+              `INSERT INTO coordinadores_carrera (usuario_id, plan_id, activo, asignado_por)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(usuario_id, plan_id) DO UPDATE SET activo = excluded.activo`,
+            )
+              .bind(uid, plan.id, activo, tokenRow.creado_por)
+              .run();
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ASIGNAR_COORDINADOR',
+              entidad: 'coordinadores_carrera',
+              entidadId: `${uid}:${plan.id}`,
+              detalle: { usuarioId: uid, planCodigo, activo: activo === 1 },
+            });
+            return okTool({ ok: true, usuarioId: uid, planCodigo, activo: activo === 1 });
+          }
+
+          case 'siga_get_organigrama': {
+            const { results } = await c.env.DB.prepare(
+              `SELECT id, parent_id, nombre_cargo, categoria, titular_nombre, titular_email, descripcion, orden
+               FROM organigrama_cargos WHERE activo = 1 ORDER BY orden ASC, id ASC`,
+            ).all();
+            return okTool({ cargos: results ?? [] });
+          }
+
+          case 'siga_upsert_organigrama_cargo': {
+            const nombreCargo = String(args.nombreCargo ?? '').trim();
+            if (!nombreCargo) return okTool({ error: 'nombreCargo es obligatorio.' });
+            if (args.id) {
+              const cid = Number(args.id);
+              await c.env.DB.prepare(
+                `UPDATE organigrama_cargos
+                 SET nombre_cargo = ?, categoria = COALESCE(?, categoria),
+                     titular_nombre = ?, titular_email = ?, descripcion = ?,
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                 WHERE id = ?`,
+              )
+                .bind(
+                  nombreCargo,
+                  args.categoria ? String(args.categoria) : null,
+                  args.titularNombre ? String(args.titularNombre) : null,
+                  args.titularEmail ? String(args.titularEmail).trim().toLowerCase() : null,
+                  args.descripcion ? String(args.descripcion) : null,
+                  cid,
+                )
+                .run();
+              return okTool({ ok: true, id: cid, updated: true });
+            }
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO organigrama_cargos (parent_id, nombre_cargo, categoria, titular_nombre, titular_email, descripcion, orden, activo)
+               VALUES (?, ?, ?, ?, ?, ?, 10, 1)`,
+            )
+              .bind(
+                args.parentId ? Number(args.parentId) : null,
+                nombreCargo,
+                String(args.categoria ?? 'JEFATURA'),
+                args.titularNombre ? String(args.titularNombre) : null,
+                args.titularEmail ? String(args.titularEmail).trim().toLowerCase() : null,
+                args.descripcion ? String(args.descripcion) : null,
+              )
+              .run();
+            const newId = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_ORGANIGRAMA',
+              entidad: 'organigrama_cargos',
+              entidadId: newId,
+              detalle: { nombreCargo },
+            });
+            return okTool({ ok: true, id: newId });
+          }
+
+          case 'siga_create_ventana': {
+            let planId: number | null = null;
+            if (args.planCodigo) {
+              const p = await c.env.DB.prepare(`SELECT id FROM planes_estudio WHERE codigo = ? LIMIT 1`)
+                .bind(String(args.planCodigo).trim())
+                .first<{ id: number }>();
+              planId = p?.id ?? null;
+            }
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO ventanas_inscripcion (nombre, tipo, plan_id, fecha_inicio, fecha_fin, activa)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            )
+              .bind(
+                String(args.nombre),
+                String(args.tipo ?? 'CURSADA'),
+                planId,
+                String(args.fechaInicio),
+                String(args.fechaFin),
+                args.activa === false ? 0 : 1,
+              )
+              .run();
+            const vid = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_ALTA_VENTANA',
+              entidad: 'ventanas_inscripcion',
+              entidadId: vid,
+              detalle: { nombre: args.nombre, tipo: args.tipo },
+            });
+            return okTool({ ok: true, id: vid });
+          }
+
+          case 'siga_cargar_calificacion': {
+            const estId = Number(args.estudianteId);
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const matNum = Number(args.materiaNumero);
+            const instancia = String(args.instancia) as InstanciaCalificacion;
+            const condicion = String(args.condicion) as CondicionCalificacion;
+            const nota = args.nota !== undefined && args.nota !== null ? Number(args.nota) : null;
+            const ausente = Boolean(args.ausente);
+
+            const check = validarCalificacionRAM({ instancia, condicion, nota, ausente });
+            if (!check.valido) {
+              return okTool({ ok: false, error: check.errores.join(' ') });
+            }
+
+            const ic = await c.env.DB.prepare(
+              `SELECT ic.id AS ic_id, p.id AS plan_id, m.id AS materia_id
+               FROM inscripciones_carrera ic
+               JOIN planes_estudio p ON p.id = ic.plan_id
+               JOIN materias m ON m.plan_id = p.id AND m.numero = ?
+               WHERE ic.estudiante_id = ? AND p.codigo = ?
+               ORDER BY ic.cohorte DESC LIMIT 1`,
+            )
+              .bind(matNum, estId, planCodigo)
+              .first<{ ic_id: number; plan_id: number; materia_id: number }>();
+            if (!ic) {
+              return okTool({ error: 'Inscripción a carrera o materia no encontrada para ese estudiante.' });
+            }
+
+            const snap = buildRamSnapshotForCondicion(condicion);
+            const ins = await c.env.DB.prepare(
+              `INSERT INTO calificaciones
+               (estudiante_id, inscripcion_carrera_id, plan_id, materia_id, instancia, condicion,
+                nota, ausente, fecha, observaciones, cargado_por, ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+              .bind(
+                estId,
+                ic.ic_id,
+                ic.plan_id,
+                ic.materia_id,
+                instancia,
+                condicion,
+                nota,
+                ausente ? 1 : 0,
+                args.fecha ? String(args.fecha) : new Date().toISOString().slice(0, 10),
+                args.observaciones ? String(args.observaciones) : null,
+                tokenRow.creado_por,
+                snap.ramNormativa,
+                snap.ramNotaMinAprobacion,
+                snap.ramAcreditaAprobacion ? 1 : 0,
+              )
+              .run();
+            const calId = Number(ins.meta.last_row_id);
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_CARGA_CALIFICACION',
+              entidad: 'calificaciones',
+              entidadId: calId,
+              detalle: { estId, planCodigo, materiaNumero: matNum, instancia, condicion, nota },
+            });
+            return okTool({ ok: true, id: calId, ramSnapshot: snap });
           }
 
           case 'siga_list_auditoria': {
