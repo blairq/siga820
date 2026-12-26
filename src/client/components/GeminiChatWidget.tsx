@@ -278,6 +278,8 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [confirmDeleteIdx, setConfirmDeleteIdx] = useState<number | null>(null);
+  const [previewAtt, setPreviewAtt] = useState<ImageAttachment | null>(null);
+  const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -337,6 +339,25 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, sending, open, isPage, showHistory]);
+
+  // Crear y revocar blob URL cuando se previsualiza un PDF adjunto
+  useEffect(() => {
+    if (!previewAtt || previewAtt.mimeType !== 'application/pdf') {
+      setPreviewBlobUrl(null);
+      return;
+    }
+    try {
+      const bin = atob(previewAtt.dataBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      setPreviewBlobUrl(url);
+      return () => URL.revokeObjectURL(url);
+    } catch {
+      setPreviewBlobUrl(null);
+    }
+  }, [previewAtt]);
 
   const startNewConversation = () => {
     setConversacionId(null);
@@ -867,28 +888,38 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
               >
                 <button
                   type="button"
-                  onClick={() => setConfirmDeleteIdx(idx)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setConfirmDeleteIdx(idx);
+                  }}
                   aria-label={`Eliminar ${att.name}`}
                   title="Eliminar archivo"
-                  className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white shadow-md transition hover:scale-105 hover:bg-rose-700"
+                  className="absolute -right-2 -top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white shadow-md transition hover:scale-105 hover:bg-rose-700"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-                {att.mimeType === 'application/pdf' ? (
-                  <div className="flex h-16 w-full flex-col items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300">
-                    <FileText className="h-6 w-6" />
-                    <span className="mt-0.5 text-[10px] font-extrabold uppercase">PDF</span>
-                  </div>
-                ) : (
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    className="h-16 w-full rounded-lg object-cover"
-                  />
-                )}
-                <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-[var(--text-muted)]">
-                  {att.name}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewAtt(att)}
+                  title="Hacer clic para ver más grande"
+                  className="w-full cursor-pointer text-left transition hover:opacity-90"
+                >
+                  {att.mimeType === 'application/pdf' ? (
+                    <div className="flex h-16 w-full flex-col items-center justify-center rounded-lg bg-rose-500/10 text-rose-700 dark:text-rose-300">
+                      <FileText className="h-6 w-6" />
+                      <span className="mt-0.5 text-[10px] font-extrabold uppercase">Ver PDF</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="h-16 w-full rounded-lg object-cover"
+                    />
+                  )}
+                  <span className="mt-1 block w-full truncate text-center text-[11px] font-semibold text-[var(--text-muted)]">
+                    {att.name}
+                  </span>
+                </button>
               </div>
             ))}
           </div>
@@ -987,6 +1018,66 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
           onClose={() => setCameraModalOpen(false)}
         />
       )}
+      {previewAtt &&
+        createPortal(
+          <div
+            onClick={() => setPreviewAtt(null)}
+            className="no-print fixed inset-0 z-[140] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-2 bg-[#0F2744] px-4 py-3 text-white">
+                <div className="flex min-w-0 items-center gap-2">
+                  <FileText className="h-4 w-4 shrink-0 text-teal-300" />
+                  <span className="truncate font-display text-sm font-bold">{previewAtt.name}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <a
+                    href={
+                      previewAtt.mimeType === 'application/pdf'
+                        ? previewBlobUrl || '#'
+                        : previewAtt.previewUrl
+                    }
+                    download={previewAtt.name}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/10 px-2.5 text-xs font-bold text-white hover:bg-white/20"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Descargar
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewAtt(null)}
+                    aria-label="Cerrar vista previa"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/85 hover:bg-white/15 hover:text-white"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-slate-950/90 p-3">
+                {previewAtt.mimeType === 'application/pdf' ? (
+                  previewBlobUrl ? (
+                    <iframe
+                      src={previewBlobUrl}
+                      title={previewAtt.name}
+                      className="h-full w-full rounded-xl bg-white"
+                    />
+                  ) : (
+                    <p className="text-sm text-white/80">Cargando vista previa del PDF...</p>
+                  )
+                ) : (
+                  <img
+                    src={previewAtt.previewUrl}
+                    alt={previewAtt.name}
+                    className="max-h-full max-w-full rounded-xl object-contain shadow-lg"
+                  />
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 
