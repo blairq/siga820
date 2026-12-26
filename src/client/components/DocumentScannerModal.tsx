@@ -384,6 +384,12 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
   const [filename, setFilename] = useState<string>(() => slugifyFilename(docTypeLabel));
   const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [autoCapture, setAutoCapture] = useState(false);
+  const [autoLockProgress, setAutoLockProgress] = useState(0);
+  const prevLiveQuadRef = useRef<Quad | null>(null);
+  const stableTicksRef = useRef(0);
+  const lastTapTimeRef = useRef(0);
+  const captureTriggerRef = useRef<() => void>(() => {});
 
   const estimatedTotalBytes = useMemo(() => {
     const pagesBytes = pages.reduce((acc, p) => acc + (p.estimatedBytes ?? 85_000), 0);
@@ -523,10 +529,13 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     };
   }, [open, step, facingMode, stopCamera]);
 
-  // Throttled live edge detection overlay on Step 1
+  // Throttled live edge detection overlay on Step 1 (+ optional auto-capture when enabled)
   useEffect(() => {
     if (!open || step !== 1 || !cameraReady) {
       setLiveQuadPoints('');
+      setAutoLockProgress(0);
+      prevLiveQuadRef.current = null;
+      stableTicksRef.current = 0;
       return;
     }
 
@@ -558,10 +567,36 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
         ),
       );
       setLiveQuadPoints(mapped.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '));
+
+      if (autoCapture) {
+        const prev = prevLiveQuadRef.current;
+        prevLiveQuadRef.current = detected;
+        if (prev) {
+          const maxDelta = detected.reduce(
+            (acc, p, i) => Math.max(acc, Math.hypot(p.x - prev[i].x, p.y - prev[i].y)),
+            0,
+          );
+          if (maxDelta < 8) {
+            stableTicksRef.current += 1;
+          } else {
+            stableTicksRef.current = 0;
+          }
+          const pct = Math.min(100, Math.round((stableTicksRef.current / 4) * 100));
+          setAutoLockProgress(pct);
+          if (stableTicksRef.current >= 4) {
+            stableTicksRef.current = 0;
+            setAutoLockProgress(0);
+            captureTriggerRef.current();
+          }
+        }
+      } else {
+        stableTicksRef.current = 0;
+        setAutoLockProgress(0);
+      }
     }, DETECTION_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [open, step, cameraReady]);
+  }, [open, step, cameraReady, autoCapture]);
 
   const beginCropFromCanvas = useCallback(
     (
@@ -623,6 +658,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
     stopCamera();
     beginCropFromCanvas(canvas);
   };
+  captureTriggerRef.current = handleCapturePhoto;
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -1091,13 +1127,32 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
       )}
 
       {/* Main content area */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
+      <div
+        className={`flex-1 min-h-0 flex flex-col ${
+          step === 1 ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
         {/* STEP 1: CAPTURA */}
         {step === 1 && (
-          <div className="flex-1 flex flex-col bg-[#08121E]">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#08121E]">
             <div
               ref={videoWrapRef}
-              className="relative flex-1 min-h-[300px] sm:min-h-[380px] flex items-center justify-center overflow-hidden bg-[#08121E]"
+              onDoubleClick={() => {
+                if (cameraReady && !cameraError) handleCapturePhoto();
+              }}
+              onTouchEnd={(e) => {
+                if (!cameraReady || cameraError) return;
+                // Ignorar taps en botones flotantes
+                if ((e.target as HTMLElement)?.closest('button')) return;
+                const now = Date.now();
+                if (now - lastTapTimeRef.current < 350) {
+                  lastTapTimeRef.current = 0;
+                  handleCapturePhoto();
+                } else {
+                  lastTapTimeRef.current = now;
+                }
+              }}
+              className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-[#08121E] select-none"
             >
               {!cameraError ? (
                 <>
@@ -1107,7 +1162,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                     playsInline
                     muted
                     onLoadedMetadata={() => setCameraReady(true)}
-                    className="h-full w-full object-cover"
+                    className="absolute inset-0 h-full w-full object-cover"
                   />
                   {/* Real-time edge detection SVG overlay */}
                   {liveQuadPoints && (
@@ -1118,7 +1173,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       <polygon
                         points={liveQuadPoints}
                         fill="rgba(13, 148, 136, 0.16)"
-                        stroke="#2DD4BF"
+                        stroke={autoCapture && autoLockProgress >= 50 ? '#F59E0B' : '#2DD4BF'}
                         strokeWidth="3"
                         strokeLinejoin="round"
                       />
@@ -1126,7 +1181,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                   )}
 
                   {/* Top floating camera utility bar */}
-                  <div className="absolute top-3 inset-x-3 flex items-center justify-between gap-2">
+                  <div className="absolute top-3 inset-x-3 z-10 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       {torchSupported && (
                         <button
@@ -1152,6 +1207,23 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       >
                         <IconCameraSwitch />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setAutoCapture((v) => !v)}
+                        title={
+                          autoCapture
+                            ? 'Modo automático activo (captura sola al estabilizar el papel)'
+                            : 'Activar captura automática'
+                        }
+                        className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold backdrop-blur-md transition-colors ${
+                          autoCapture
+                            ? 'bg-[#0D9488] text-white shadow-md'
+                            : 'bg-black/50 text-white/90 hover:bg-black/70'
+                        }`}
+                      >
+                        <IconSparkles />
+                        <span>Auto: {autoCapture ? 'ON' : 'OFF'}</span>
+                      </button>
                     </div>
 
                     {pendingQueue.length > 0 && (
@@ -1172,9 +1244,13 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                   </div>
 
                   {/* Subtle hint pill */}
-                  <div className="pointer-events-none absolute bottom-3 inset-x-0 flex justify-center px-4">
-                    <span className="rounded-full bg-black/55 backdrop-blur-md px-3.5 py-1 text-xs text-white/95">
-                      Apoyá el documento sobre un fondo oscuro y bien iluminado
+                  <div className="pointer-events-none absolute bottom-3 inset-x-0 z-10 flex justify-center px-4">
+                    <span className="rounded-full bg-black/60 backdrop-blur-md px-3.5 py-1 text-center text-xs text-white/95">
+                      {autoCapture
+                        ? autoLockProgress > 0
+                          ? `Papel estable (${autoLockProgress}%) · capturando...`
+                          : 'Modo automático activo · enfocá el papel quieto'
+                        : 'Tocá el botón o hacé doble toque sobre el papel detectado'}
                     </span>
                   </div>
                 </>
