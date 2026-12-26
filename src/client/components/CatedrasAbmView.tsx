@@ -19,7 +19,7 @@ import { navigateHash, useHashRoute } from '../lib/hash-router';
 import { HorarioBloqueInput, HorarioCalendarPicker } from './HorarioCalendarPicker';
 import { CalendarioCatedrasCapasView } from './CalendarioCatedrasCapasView';
 import { SearchableSelect } from './SearchableSelect';
-import type { VoxelAula } from './AulasVoxel3DView';
+import { AULA_COLOR_PALETTE, type EdificioRow, type VoxelAula } from './AulasVoxel3DView';
 
 const AulasVoxel3DView = lazy(() => import('./AulasVoxel3DView'));
 
@@ -62,13 +62,25 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
     if (seg === 'aulas') return 'aulas';
     return 'listado';
   });
-  const [aulasViewMode, setAulasViewMode] = useState<'voxel' | 'tabla'>('voxel');
+  const [aulasViewMode, setAulasViewMode] = useState<'voxel' | 'tabla' | 'edificios'>('voxel');
   const [catedras, setCatedras] = useState<CatedraAdminRow[]>([]);
   const [aulas, setAulas] = useState<AulaRow[]>([]);
+  const [edificios, setEdificios] = useState<EdificioRow[]>([]);
   const [planes, setPlanes] = useState<PlanResumen[]>([]);
   const [docentes, setDocentes] = useState<DocenteOption[]>([]);
   const [planDetalle, setPlanDetalle] = useState<PlanDetalle | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // ABM Edificios modal
+  const [edModalOpen, setEdModalOpen] = useState(false);
+  const [editingEdId, setEditingEdId] = useState<number | null>(null);
+  const [edCodigo, setEdCodigo] = useState('');
+  const [edNombre, setEdNombre] = useState('');
+  const [edDireccion, setEdDireccion] = useState('');
+  const [edPisos, setEdPisos] = useState('3');
+  const [edObs, setEdObs] = useState('');
+  const [edActivo, setEdActivo] = useState(true);
+  const [savingEd, setSavingEd] = useState(false);
 
   // ABM Aulas modal
   const [aulaModalOpen, setAulaModalOpen] = useState(false);
@@ -82,6 +94,8 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const [aEquipamiento, setAEquipamiento] = useState('');
   const [aObs, setAObs] = useState('');
   const [aActiva, setAActiva] = useState(true);
+  const [aColor, setAColor] = useState('#0D9488');
+  const [aEsDummy, setAEsDummy] = useState(false);
   const [aGridX, setAGridX] = useState(0);
   const [aGridY, setAGridY] = useState(0);
   const [aGridZ, setAGridZ] = useState(0);
@@ -125,14 +139,18 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, pRes, dRes, aRes] = await Promise.all([
+      const [cRes, pRes, dRes, aRes, eRes] = await Promise.all([
         apiFetch<{ catedras: CatedraAdminRow[] }>('/api/admin/catedras'),
         apiFetch<{ vigentes: PlanResumen[]; planes: PlanResumen[] }>('/api/planes'),
         apiFetch<{ docentes: DocenteOption[] }>('/api/admin/docentes'),
         apiFetch<{ aulas: AulaRow[] }>('/api/aulas').catch(() => ({ aulas: [] as AulaRow[] })),
+        apiFetch<{ edificios: EdificioRow[] }>('/api/edificios').catch(() => ({
+          edificios: [] as EdificioRow[],
+        })),
       ]);
       setCatedras(cRes.catedras);
       setAulas(aRes.aulas ?? []);
+      setEdificios(eRes.edificios ?? []);
       const list = pRes.vigentes.length > 0 ? pRes.vigentes : pRes.planes;
       setPlanes(list);
       setDocentes(dRes.docentes);
@@ -418,34 +436,65 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                       : 'text-[var(--text-muted)]'
                   }`}
                 >
-                  <Table2 className="h-3.5 w-3.5" /> Tabla
+                  <Table2 className="h-3.5 w-3.5" /> Tabla Aulas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAulasViewMode('edificios')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                    aulasViewMode === 'edificios'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Building2 className="h-3.5 w-3.5" /> Edificios ({edificios.length})
                 </button>
               </div>
               {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAulaId(null);
-                    setACodigo('');
-                    setANombre('');
-                    setAEdificio('Sede Central');
-                    setAPiso('Planta Baja');
-                    setATipo('AULA');
-                    setACapacidad('35');
-                    setAEquipamiento('');
-                    setAObs('');
-                    setAActiva(true);
-                    setAGridX(0);
-                    setAGridY(0);
-                    setAGridZ(0);
-                    setASpanX(1);
-                    setASpanZ(1);
-                    setAulaModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
-                >
-                  <Plus className="h-4 w-4" /> Nueva Aula
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEdId(null);
+                      setEdCodigo('');
+                      setEdNombre('');
+                      setEdDireccion('');
+                      setEdPisos('3');
+                      setEdObs('');
+                      setEdActivo(true);
+                      setEdModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-bold hover:border-[var(--accent)]"
+                  >
+                    <Building2 className="h-3.5 w-3.5 text-[var(--accent)]" /> + Edificio
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAulaId(null);
+                      setACodigo('');
+                      setANombre('');
+                      setAEdificio(edificios[0]?.nombre ?? 'Sede Central');
+                      setAPiso('Planta Baja');
+                      setATipo('AULA');
+                      setACapacidad('35');
+                      setAEquipamiento('');
+                      setAObs('');
+                      setAActiva(true);
+                      setAColor('#0D9488');
+                      setAEsDummy(false);
+                      setAGridX(0);
+                      setAGridY(0);
+                      setAGridZ(0);
+                      setASpanX(1);
+                      setASpanZ(1);
+                      setAulaModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+                  >
+                    <Plus className="h-4 w-4" /> Nueva Aula
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -461,6 +510,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
             >
               <AulasVoxel3DView
                 aulas={aulas}
+                edificios={edificios}
                 canEdit={canEdit}
                 onUpdated={load}
                 notify={notify}
@@ -475,6 +525,8 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   setAEquipamiento(a.equipamiento ?? '');
                   setAObs(a.observaciones ?? '');
                   setAActiva(a.activa);
+                  setAColor(a.color ?? (a.esDummy ? '#94A3B8' : '#0D9488'));
+                  setAEsDummy(a.esDummy);
                   setAGridX(a.gridX);
                   setAGridY(a.gridY);
                   setAGridZ(a.gridZ);
@@ -493,6 +545,8 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   setAEquipamiento('');
                   setAObs('');
                   setAActiva(true);
+                  setAColor(pos.esDummy ? '#94A3B8' : '#0D9488');
+                  setAEsDummy(Boolean(pos.esDummy));
                   setAGridX(pos.gridX);
                   setAGridY(pos.gridY);
                   setAGridZ(pos.gridZ);
@@ -502,6 +556,77 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 }}
               />
             </Suspense>
+          ) : aulasViewMode === 'edificios' ? (
+            <div className="siga-card p-5">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <th className="py-2 pr-3">Código</th>
+                      <th className="py-2 pr-3">Edificio / Sede</th>
+                      <th className="py-2 pr-3">Dirección</th>
+                      <th className="py-2 pr-3">Pisos</th>
+                      <th className="py-2 pr-3">Aulas</th>
+                      {canEdit && <th className="py-2 text-right">Acciones</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border)]/60">
+                    {edificios.map((ed) => {
+                      const countAulas = aulas.filter((a) => a.edificio === ed.nombre && !a.esDummy).length;
+                      return (
+                        <tr key={ed.id} className={ed.activo ? '' : 'opacity-55'}>
+                          <td className="py-2.5 pr-3 font-mono font-bold text-[var(--accent)]">{ed.codigo}</td>
+                          <td className="py-2.5 pr-3 font-semibold">{ed.nombre}</td>
+                          <td className="py-2.5 pr-3 text-[var(--text-muted)]">{ed.direccion || '—'}</td>
+                          <td className="py-2.5 pr-3 font-mono">{ed.pisos}</td>
+                          <td className="py-2.5 pr-3 font-mono">{countAulas}</td>
+                          {canEdit && (
+                            <td className="py-2.5 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEdId(ed.id);
+                                    setEdCodigo(ed.codigo);
+                                    setEdNombre(ed.nombre);
+                                    setEdDireccion(ed.direccion ?? '');
+                                    setEdPisos(String(ed.pisos));
+                                    setEdObs(ed.observaciones ?? '');
+                                    setEdActivo(ed.activo);
+                                    setEdModalOpen(true);
+                                  }}
+                                  className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                                  aria-label="Editar edificio"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!window.confirm(`¿Eliminar el edificio "${ed.nombre}"?`)) return;
+                                    try {
+                                      await apiFetch(`/api/edificios/${ed.id}`, { method: 'DELETE' });
+                                      notify('Edificio eliminado.', 'info');
+                                      await load();
+                                    } catch (err) {
+                                      notify(err instanceof Error ? err.message : 'Error eliminando edificio', 'error');
+                                    }
+                                  }}
+                                  className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                                  aria-label="Eliminar edificio"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
             <div className="siga-card p-5">
               <div className="overflow-x-auto">
@@ -758,7 +883,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
               >
                 <option value="__custom__">— Elegir aula del catálogo o escribir abajo —</option>
                 {aulas
-                  .filter((a) => a.activa)
+                  .filter((a) => a.activa && !a.esDummy)
                   .map((a) => (
                     <option key={a.id} value={a.etiqueta}>
                       {a.etiqueta} ({a.tipo}{a.capacidad ? ` · ${a.capacidad} pers.` : ''})
@@ -892,6 +1017,8 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   equipamiento: aEquipamiento.trim() || null,
                   observaciones: aObs.trim() || null,
                   activa: aActiva,
+                  color: aColor,
+                  esDummy: aEsDummy,
                   gridX: aGridX,
                   gridY: aGridY,
                   gridZ: aGridZ,
@@ -958,14 +1085,28 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Edificio / Sede *</label>
-                <input
-                  type="text"
-                  required
-                  value={aEdificio}
-                  onChange={(e) => setAEdificio(e.target.value)}
-                  placeholder="Ej. Sede Central / Anexo Rawson"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                />
+                {edificios.length > 0 ? (
+                  <select
+                    value={aEdificio}
+                    onChange={(e) => setAEdificio(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  >
+                    {edificios.map((ed) => (
+                      <option key={ed.id} value={ed.nombre}>
+                        {ed.nombre}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={aEdificio}
+                    onChange={(e) => setAEdificio(e.target.value)}
+                    placeholder="Ej. Sede Central"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Piso / Nivel *</label>
@@ -979,6 +1120,52 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 />
               </div>
             </div>
+
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                <span>Color en mapa 3D</span>
+                <input
+                  type="color"
+                  value={aColor}
+                  onChange={(e) => setAColor(e.target.value)}
+                  className="h-6 w-9 cursor-pointer rounded border border-[var(--border)] bg-transparent"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {AULA_COLOR_PALETTE.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => setAColor(hex)}
+                    className={`h-6 w-6 rounded-full border-2 ${
+                      aColor.toUpperCase() === hex.toUpperCase()
+                        ? 'border-[var(--text)] ring-2 ring-[var(--accent)]'
+                        : 'border-white/50'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={aEsDummy}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAEsDummy(next);
+                  if (next) setAColor('#94A3B8');
+                }}
+                className="mt-0.5"
+              />
+              <span>
+                <strong className="block">Bloque estructural / Dummy (gris)</strong>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  Representa pasillos, escaleras, baños u oficinas; no aparece al asignar clases.
+                </span>
+              </span>
+            </label>
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -1044,6 +1231,127 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
               >
                 {savingAula ? 'Guardando...' : 'Guardar Aula'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal ABM Edificio / Sede */}
+      {edModalOpen && canEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingEd(true);
+              try {
+                const payload = {
+                  codigo: edCodigo.trim(),
+                  nombre: edNombre.trim(),
+                  direccion: edDireccion.trim() || null,
+                  pisos: Number(edPisos) || 3,
+                  observaciones: edObs.trim() || null,
+                  activo: edActivo,
+                };
+                if (editingEdId) {
+                  await apiFetch(`/api/edificios/${editingEdId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Edificio actualizado.', 'success');
+                } else {
+                  await apiFetch('/api/edificios', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Edificio creado.', 'success');
+                }
+                setEdModalOpen(false);
+                await load();
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Error guardando edificio', 'error');
+              } finally {
+                setSavingEd(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold">
+                {editingEdId ? 'Editar Edificio / Sede' : 'Nuevo Edificio / Sede'}
+              </h3>
+              <button type="button" onClick={() => setEdModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Código *</label>
+                <input
+                  type="text"
+                  required
+                  value={edCodigo}
+                  onChange={(e) => setEdCodigo(e.target.value)}
+                  placeholder="Ej. ANEXO-SUR"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Cantidad de pisos *</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  required
+                  value={edPisos}
+                  onChange={(e) => setEdPisos(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Nombre del edificio *</label>
+              <input
+                type="text"
+                required
+                value={edNombre}
+                onChange={(e) => setEdNombre(e.target.value)}
+                placeholder="Ej. Anexo Rawson / Sede Norte"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Dirección (opcional)</label>
+              <input
+                type="text"
+                value={edDireccion}
+                onChange={(e) => setEdDireccion(e.target.value)}
+                placeholder="Ej. Av. Fontana 450, Trelew"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={edActivo}
+                onChange={(e) => setEdActivo(e.target.checked)}
+              />
+              Edificio activo
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEdModalOpen(false)}
+                className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingEd}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                {savingEd ? 'Guardando...' : 'Guardar Edificio'}
               </button>
             </div>
           </form>

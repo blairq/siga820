@@ -851,6 +851,15 @@ export function registerAbmRoutes(
   /* ================================================================ */
   /* ABM DE AULAS, EDIFICIOS Y PISOS                                  */
   /* ================================================================ */
+  const edificioSchema = z.object({
+    codigo: z.string().trim().min(1).max(30),
+    nombre: z.string().trim().min(2).max(120),
+    direccion: z.string().trim().max(200).nullable().optional(),
+    pisos: z.coerce.number().int().min(1).max(20).optional().default(3),
+    observaciones: z.string().trim().max(400).nullable().optional(),
+    activo: z.boolean().optional().default(true),
+  });
+
   const aulaSchema = z.object({
     codigo: z.string().trim().min(1).max(40),
     nombre: z.string().trim().min(2).max(120),
@@ -861,21 +870,69 @@ export function registerAbmRoutes(
     equipamiento: z.string().trim().max(300).nullable().optional(),
     observaciones: z.string().trim().max(400).nullable().optional(),
     activa: z.boolean().optional().default(true),
-    gridX: z.coerce.number().int().min(0).max(20).optional().default(0),
-    gridY: z.coerce.number().int().min(0).max(10).optional().default(0),
-    gridZ: z.coerce.number().int().min(0).max(20).optional().default(0),
-    spanX: z.coerce.number().int().min(1).max(4).optional().default(1),
-    spanZ: z.coerce.number().int().min(1).max(4).optional().default(1),
+    color: z
+      .string()
+      .trim()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .nullable()
+      .optional(),
+    esDummy: z.boolean().optional().default(false),
+    gridX: z.coerce.number().int().min(0).max(50).optional().default(0),
+    gridY: z.coerce.number().int().min(0).max(20).optional().default(0),
+    gridZ: z.coerce.number().int().min(0).max(50).optional().default(0),
+    spanX: z.coerce.number().int().min(1).max(6).optional().default(1),
+    spanZ: z.coerce.number().int().min(1).max(6).optional().default(1),
   });
 
   const aulaPosicionSchema = z.object({
-    gridX: z.coerce.number().int().min(0).max(20),
-    gridY: z.coerce.number().int().min(0).max(10),
-    gridZ: z.coerce.number().int().min(0).max(20),
-    spanX: z.coerce.number().int().min(1).max(4).optional(),
-    spanZ: z.coerce.number().int().min(1).max(4).optional(),
+    gridX: z.coerce.number().int().min(0).max(50),
+    gridY: z.coerce.number().int().min(0).max(20),
+    gridZ: z.coerce.number().int().min(0).max(50),
+    spanX: z.coerce.number().int().min(1).max(6).optional(),
+    spanZ: z.coerce.number().int().min(1).max(6).optional(),
     piso: z.string().trim().min(1).max(60).optional(),
+    color: z
+      .string()
+      .trim()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .nullable()
+      .optional(),
   });
+
+  async function ensureEdificiosTableAndSeed(db: D1Database): Promise<void> {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS edificios (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          codigo TEXT NOT NULL UNIQUE,
+          nombre TEXT NOT NULL UNIQUE,
+          direccion TEXT,
+          pisos INTEGER NOT NULL DEFAULT 3,
+          observaciones TEXT,
+          activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1)),
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        )`,
+      )
+      .run();
+
+    const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM edificios`).first<{ c: number }>();
+    if (Number(cnt?.c ?? 0) > 0) return;
+
+    const defaults = [
+      ['SEDE-CENTRAL', 'Sede Central', 'Trelew, Chubut', 3, 'Edificio principal del ISET N° 820'],
+      ['CAMPUS-VIRTUAL', 'Campus Virtual', 'Google Workspace for Education', 1, 'Aulas virtuales sincrónicas'],
+    ] as const;
+    for (const [codigo, nombre, direccion, pisos, observaciones] of defaults) {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO edificios (codigo, nombre, direccion, pisos, observaciones, activo)
+           VALUES (?, ?, ?, ?, ?, 1)`,
+        )
+        .bind(codigo, nombre, direccion, pisos, observaciones)
+        .run();
+    }
+  }
 
   async function ensureAulasTableAndSeed(db: D1Database): Promise<void> {
     await db
@@ -904,13 +961,15 @@ export function registerAbmRoutes(
       )
       .run();
 
-    // Idempotente para bases existentes creadas antes de 0012
+    // Idempotente para bases existentes creadas antes de 0012/0013
     for (const col of [
       'ALTER TABLE aulas ADD COLUMN grid_x INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE aulas ADD COLUMN grid_y INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE aulas ADD COLUMN grid_z INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE aulas ADD COLUMN span_x INTEGER NOT NULL DEFAULT 1',
       'ALTER TABLE aulas ADD COLUMN span_z INTEGER NOT NULL DEFAULT 1',
+      'ALTER TABLE aulas ADD COLUMN color TEXT',
+      'ALTER TABLE aulas ADD COLUMN es_dummy INTEGER NOT NULL DEFAULT 0',
     ]) {
       await db.prepare(col).run().catch(() => {});
     }
@@ -939,13 +998,125 @@ export function registerAbmRoutes(
     }
   }
 
+  app.get('/api/edificios', requireAuth(), async (c) => {
+    await ensureEdificiosTableAndSeed(c.env.DB);
+    const { results } = await c.env.DB.prepare(
+      `SELECT id, codigo, nombre, direccion, pisos, observaciones, activo
+       FROM edificios
+       ORDER BY activo DESC, nombre ASC`,
+    ).all();
+    return c.json({
+      edificios: ((results ?? []) as Array<Record<string, unknown>>).map((r) => ({
+        id: Number(r.id),
+        codigo: String(r.codigo),
+        nombre: String(r.nombre),
+        direccion: r.direccion ? String(r.direccion) : null,
+        pisos: Number(r.pisos ?? 3),
+        observaciones: r.observaciones ? String(r.observaciones) : null,
+        activo: r.activo === 1,
+      })),
+    });
+  });
+
+  app.post(
+    '/api/edificios',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureEdificiosTableAndSeed(c.env.DB);
+      const body = await c.req.json().catch(() => null);
+      const parsed = edificioSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de edificio inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      const dup = await c.env.DB.prepare(
+        `SELECT id FROM edificios WHERE UPPER(codigo) = UPPER(?) OR LOWER(nombre) = LOWER(?) LIMIT 1`,
+      )
+        .bind(d.codigo, d.nombre)
+        .first<{ id: number }>();
+      if (dup) return c.json({ error: `Ya existe un edificio con ese código o nombre.` }, 409);
+
+      const ins = await c.env.DB.prepare(
+        `INSERT INTO edificios (codigo, nombre, direccion, pisos, observaciones, activo)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(d.codigo, d.nombre, d.direccion ?? null, d.pisos, d.observaciones ?? null, d.activo ? 1 : 0)
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+      await writeAudit(c, {
+        accion: 'ALTA_EDIFICIO',
+        entidad: 'edificios',
+        entidadId: newId,
+        detalle: { codigo: d.codigo, nombre: d.nombre, pisos: d.pisos },
+      });
+      return c.json({ ok: true, id: newId }, 201);
+    },
+  );
+
+  app.put(
+    '/api/edificios/:id',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureEdificiosTableAndSeed(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      const body = await c.req.json().catch(() => null);
+      const parsed = edificioSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de edificio inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      const prev = await c.env.DB.prepare(`SELECT nombre FROM edificios WHERE id = ? LIMIT 1`)
+        .bind(id)
+        .first<{ nombre: string }>();
+      await c.env.DB.prepare(
+        `UPDATE edificios
+         SET codigo = ?, nombre = ?, direccion = ?, pisos = ?, observaciones = ?, activo = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(d.codigo, d.nombre, d.direccion ?? null, d.pisos, d.observaciones ?? null, d.activo ? 1 : 0, id)
+        .run();
+      // Si renombró el edificio, sincronizar nombre en aulas vinculadas
+      if (prev && prev.nombre !== d.nombre) {
+        await c.env.DB.prepare(`UPDATE aulas SET edificio = ? WHERE edificio = ?`)
+          .bind(d.nombre, prev.nombre)
+          .run()
+          .catch(() => {});
+      }
+      await writeAudit(c, {
+        accion: 'MODIFICACION_EDIFICIO',
+        entidad: 'edificios',
+        entidadId: id,
+        detalle: { codigo: d.codigo, nombre: d.nombre, pisos: d.pisos },
+      });
+      return c.json({ ok: true, id });
+    },
+  );
+
+  app.delete(
+    '/api/edificios/:id',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureEdificiosTableAndSeed(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      await c.env.DB.prepare(`DELETE FROM edificios WHERE id = ?`).bind(id).run();
+      await writeAudit(c, {
+        accion: 'BAJA_EDIFICIO',
+        entidad: 'edificios',
+        entidadId: id,
+      });
+      return c.json({ ok: true });
+    },
+  );
+
   app.get('/api/aulas', requireAuth(), async (c) => {
+    await ensureEdificiosTableAndSeed(c.env.DB);
     await ensureAulasTableAndSeed(c.env.DB);
     const { results } = await c.env.DB.prepare(
       `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa,
-              grid_x, grid_y, grid_z, span_x, span_z
+              grid_x, grid_y, grid_z, span_x, span_z, color, es_dummy
        FROM aulas
-       ORDER BY activa DESC, edificio ASC, grid_y ASC, piso ASC, nombre ASC`,
+       ORDER BY activa DESC, es_dummy ASC, edificio ASC, grid_y ASC, piso ASC, nombre ASC`,
     ).all();
 
     return c.json({
@@ -960,6 +1131,8 @@ export function registerAbmRoutes(
         equipamiento: r.equipamiento ? String(r.equipamiento) : null,
         observaciones: r.observaciones ? String(r.observaciones) : null,
         activa: r.activa === 1,
+        color: r.color ? String(r.color) : null,
+        esDummy: r.es_dummy === 1,
         gridX: Number(r.grid_x ?? 0),
         gridY: Number(r.grid_y ?? 0),
         gridZ: Number(r.grid_z ?? 0),
@@ -987,19 +1160,21 @@ export function registerAbmRoutes(
       if (dup) return c.json({ error: `Ya existe un aula con código "${d.codigo}".` }, 409);
 
       const ins = await c.env.DB.prepare(
-        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa, grid_x, grid_y, grid_z, span_x, span_z)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa, color, es_dummy, grid_x, grid_y, grid_z, span_x, span_z)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           d.codigo,
           d.nombre,
           d.edificio,
           d.piso,
-          d.tipo,
-          d.capacidad ?? null,
+          d.esDummy ? 'OTRO' : d.tipo,
+          d.esDummy ? null : (d.capacidad ?? null),
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
+          d.color ?? (d.esDummy ? '#94A3B8' : null),
+          d.esDummy ? 1 : 0,
           d.gridX,
           d.gridY,
           d.gridZ,
@@ -1012,7 +1187,7 @@ export function registerAbmRoutes(
         accion: 'ALTA_AULA',
         entidad: 'aulas',
         entidadId: newId,
-        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso },
+        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso, esDummy: d.esDummy },
       });
       return c.json({ ok: true, id: newId }, 201);
     },
@@ -1033,7 +1208,7 @@ export function registerAbmRoutes(
       await c.env.DB.prepare(
         `UPDATE aulas
          SET codigo = ?, nombre = ?, edificio = ?, piso = ?, tipo = ?, capacidad = ?,
-             equipamiento = ?, observaciones = ?, activa = ?,
+             equipamiento = ?, observaciones = ?, activa = ?, color = ?, es_dummy = ?,
              grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?`,
@@ -1043,11 +1218,13 @@ export function registerAbmRoutes(
           d.nombre,
           d.edificio,
           d.piso,
-          d.tipo,
-          d.capacidad ?? null,
+          d.esDummy ? 'OTRO' : d.tipo,
+          d.esDummy ? null : (d.capacidad ?? null),
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
+          d.color ?? (d.esDummy ? '#94A3B8' : null),
+          d.esDummy ? 1 : 0,
           d.gridX,
           d.gridY,
           d.gridZ,
@@ -1060,7 +1237,7 @@ export function registerAbmRoutes(
         accion: 'MODIFICACION_AULA',
         entidad: 'aulas',
         entidadId: id,
-        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso },
+        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso, color: d.color ?? null, esDummy: d.esDummy },
       });
       return c.json({ ok: true, id });
     },
@@ -1078,35 +1255,36 @@ export function registerAbmRoutes(
         return c.json({ error: 'Coordenadas 3D inválidas.', detalles: parsed.error.flatten() }, 400);
       }
       const existing = await c.env.DB.prepare(
-        `SELECT id, edificio, span_x, span_z FROM aulas WHERE id = ? LIMIT 1`,
+        `SELECT id, edificio, span_x, span_z, color FROM aulas WHERE id = ? LIMIT 1`,
       )
         .bind(id)
-        .first<{ id: number; edificio: string; span_x: number; span_z: number }>();
+        .first<{ id: number; edificio: string; span_x: number; span_z: number; color: string | null }>();
       if (!existing) return c.json({ error: 'Aula no encontrada.' }, 404);
 
       const d = parsed.data;
       const sx = d.spanX ?? existing.span_x ?? 1;
       const sz = d.spanZ ?? existing.span_z ?? 1;
+      const nextColor = d.color !== undefined ? d.color : existing.color;
       const pisoLabel =
         d.piso ?? (d.gridY === 0 ? 'Planta Baja' : `${d.gridY}° Piso`);
 
       await c.env.DB.prepare(
         `UPDATE aulas
-         SET grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?, piso = ?,
+         SET grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?, piso = ?, color = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?`,
       )
-        .bind(d.gridX, d.gridY, d.gridZ, sx, sz, pisoLabel, id)
+        .bind(d.gridX, d.gridY, d.gridZ, sx, sz, pisoLabel, nextColor, id)
         .run();
 
       await writeAudit(c, {
         accion: 'MOVER_AULA_VOXEL_3D',
         entidad: 'aulas',
         entidadId: id,
-        detalle: { gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel },
+        detalle: { gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel, color: nextColor },
       });
 
-      return c.json({ ok: true, id, gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel });
+      return c.json({ ok: true, id, gridX: d.gridX, gridY: d.gridY, gridZ: d.gridZ, spanX: sx, spanZ: sz, piso: pisoLabel, color: nextColor });
     },
   );
 

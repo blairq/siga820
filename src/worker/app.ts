@@ -88,6 +88,7 @@ const ALL_TABLES = [
   'actas_final',
   'mesa_final_resultados',
   'organigrama_cargos',
+  'edificios',
   'aulas',
 ] as const;
 
