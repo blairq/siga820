@@ -7,13 +7,10 @@ import {
   FileText,
   Users,
   Shield,
-  ShieldCheck,
-  SlidersHorizontal,
+  Settings,
   Sparkles,
   BookOpen,
   FileCheck2,
-  Database,
-  HardDrive,
   Eye,
   LogOut,
   Sun,
@@ -27,8 +24,6 @@ import {
   Building2,
   GraduationCap,
   BookMarked,
-  Wrench,
-  Bot,
   Layers,
   MoreHorizontal,
   X,
@@ -49,11 +44,9 @@ import { SecretariaView } from './views/SecretariaView';
 import { AdminView } from './views/AdminView';
 import { AuditoriaView } from './views/AuditoriaView';
 import { PortalGestionView } from './components/PortalGestionView';
-import { AdminSetupView } from './components/AdminSetupView';
-import { AdminAvanzadoView } from './components/AdminAvanzadoView';
+import { AdminConfigHubView } from './components/AdminConfigHubView';
 import { MobileScanBridgeView } from './components/MobileScanBridgeView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
-import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
 import { OrganigramaView } from './components/OrganigramaView';
 import { GlobalNavSearch } from './components/GlobalNavSearch';
@@ -68,6 +61,18 @@ interface NavItem {
 }
 
 const LEGACY_ROLE_SLUGS = new Set(['estudiante', 'docente', 'secretaria', 'admin', 'auditoria']);
+const CONFIG_SUBTABS = new Set(['avanzado', 'rbac', 'setup', 'mcp', 'seed', 'backups']);
+
+const NAV_GROUP_ORDER: Array<{
+  id: NavItem['group'];
+  label: string;
+}> = [
+  { id: 'estudiante', label: 'Mi Portal' },
+  { id: 'docencia', label: 'Docencia' },
+  { id: 'secretaria', label: 'Gestión Académica' },
+  { id: 'institucional', label: 'Institución' },
+  { id: 'admin', label: 'Administración' },
+];
 
 function userHasRole(user: AuthUser, rol: RolUsuario): boolean {
   if (user.rol === rol) return true;
@@ -109,20 +114,7 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     add({ id: 'privacidad', label: 'Mi Privacidad', icon: Shield, group: 'docencia' });
   }
 
-  // 3. Administración (prioridad en el orden si es ADMIN primario)
-  if (isAdmin || hasPermission(user, 'usuarios:gestionar')) {
-    add({ id: 'usuarios', label: 'Usuarios', icon: Users, group: 'admin' });
-  }
-  if (isAdmin) {
-    add({ id: 'setup', label: 'Google Drive / Setup', icon: Wrench, group: 'admin' });
-    add({ id: 'avanzado', label: 'Avanzado / IA / Rate Limit', icon: SlidersHorizontal, group: 'admin' });
-    add({ id: 'mcp', label: 'MCP / Antigravity', icon: Bot, group: 'admin' });
-  }
-  if (hasPermission(user, 'rbac:gestionar')) {
-    add({ id: 'rbac', label: 'Seguridad RBAC', icon: ShieldCheck, group: 'admin' });
-  }
-
-  // 4. Secretaría y Bedelía (visible por permisos individuales o rol SECRETARIA/ADMIN)
+  // 3. Gestión Académica (Secretaría / Bedelía / Coordinación / Planes)
   if (!isOnlyAuditoria && (isSecretaria || hasPermission(user, 'estadisticas:ver'))) {
     add({ id: 'resumen', label: 'Resumen Inst.', icon: LayoutDashboard, group: 'secretaria' });
   }
@@ -135,10 +127,8 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
   if (!isOnlyAuditoria && (hasPermission(user, 'documentos:validar') || (isSecretaria && hasPermission(user, 'documentos:ver_todos')))) {
     add({ id: 'validar-pdfs', label: 'Validar PDFs', icon: FileCheck2, group: 'secretaria' });
   }
-
-  // 5. Gestión Académica e Institucional Compartida
   if (isOnlyAuditoria || hasPermission(user, 'catedras:administrar')) {
-    add({ id: 'catedras', label: 'Cátedras', icon: Layers, group: 'institucional' });
+    add({ id: 'catedras', label: 'Cátedras', icon: Layers, group: 'secretaria' });
   }
   if (
     isOnlyAuditoria ||
@@ -147,11 +137,20 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     hasPermission(user, 'mesas:configurar_plazos') ||
     hasPermission(user, 'actas_final:cargar')
   ) {
-    add({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck, group: 'institucional' });
+    add({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck, group: 'secretaria' });
+  }
+  if (isAdmin || isSecretaria || isOnlyAuditoria || hasPermission(user, 'sistema:seed_y_backup')) {
+    add({ id: 'planes', label: 'Planes DCI', icon: BookOpen, group: 'secretaria' });
   }
   if (isOnlyAuditoria || hasPermission(user, 'programas:gestionar')) {
-    add({ id: 'programas', label: 'Programas', icon: BookMarked, group: 'institucional' });
+    add({ id: 'programas', label: 'Programas', icon: BookMarked, group: 'secretaria' });
   }
+
+  // 4. Institución (Asistente, Organigrama, Documentación y Calendario)
+  if (hasPermission(user, 'asistente:usar')) {
+    add({ id: 'asistente', label: 'Asistente AI', icon: Sparkles, group: 'institucional' });
+  }
+  add({ id: 'organigrama', label: 'Organigrama', icon: Network, group: 'institucional' });
   if (isOnlyAuditoria || hasPermission(user, 'doc_institucional:gestionar')) {
     add({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2, group: 'institucional' });
   }
@@ -161,21 +160,21 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
   if (isOnlyAuditoria || hasPermission(user, 'calendario_academico:gestionar')) {
     add({ id: 'calendario_academico', label: 'Calendario Acad.', icon: Calendar, group: 'institucional' });
   }
-  if (isAdmin || isSecretaria || isOnlyAuditoria || hasPermission(user, 'sistema:seed_y_backup')) {
-    add({ id: 'planes', label: 'Planes DCI', icon: BookOpen, group: 'institucional' });
-  }
-  if (hasPermission(user, 'sistema:seed_y_backup')) {
-    add({ id: 'seed', label: 'Carga Seed Data', icon: Database, group: 'admin' });
-    add({ id: 'backups', label: 'Respaldos', icon: HardDrive, group: 'admin' });
+
+  // 5. Administración (Usuarios, Auditoría y TODA la Configuración unificada en un solo lugar)
+  if (isAdmin || hasPermission(user, 'usuarios:gestionar')) {
+    add({ id: 'usuarios', label: 'Usuarios', icon: Users, group: 'admin' });
   }
   if (isOnlyAuditoria || hasPermission(user, 'auditoria:ver')) {
     add({ id: 'auditoria', label: 'Auditoría', icon: Eye, group: 'admin' });
   }
-
-  if (hasPermission(user, 'asistente:usar')) {
-    add({ id: 'asistente', label: 'Asistente AI', icon: Sparkles, group: 'institucional' });
+  if (
+    isAdmin ||
+    hasPermission(user, 'rbac:gestionar') ||
+    hasPermission(user, 'sistema:seed_y_backup')
+  ) {
+    add({ id: 'configuracion', label: 'Configuración', icon: Settings, group: 'admin' });
   }
-  add({ id: 'organigrama', label: 'Organigrama', icon: Network, group: 'institucional' });
   return items;
 }
 
@@ -283,6 +282,14 @@ export function App() {
       return;
     }
 
+    // Rutas directas de configuración (#/setup, #/avanzado, #/rbac, #/mcp, #/seed, #/backups)
+    // redirigen automáticamente al Hub unificado #/configuracion/<tab>
+    if (seg0 && CONFIG_SUBTABS.has(seg0) && allowedIds.has('configuracion')) {
+      if (activeSection !== 'configuracion') setActiveSectionState('configuracion');
+      navigateHash(`/configuracion/${seg0}`, { replace: true });
+      return;
+    }
+
     // Compatibilidad retroactiva: #/<rol>/<seccion>[/...] -> #/<seccion-canonica>[/...]
     if (seg0 && LEGACY_ROLE_SLUGS.has(seg0) && seg1) {
       const mapped = resolveLegacySection(seg0, seg1);
@@ -306,8 +313,8 @@ export function App() {
     try {
       const st = await apiFetch<{ installed: boolean }>('/api/admin/setup/status');
       if (!st.installed) {
-        setActiveSectionState('setup');
-        navigateHash('/setup', { replace: true });
+        setActiveSectionState('configuracion');
+        navigateHash('/configuracion/setup', { replace: true });
       }
     } catch {
       // ignore
@@ -346,8 +353,8 @@ export function App() {
     const params = new URLSearchParams(window.location.search);
     const setupParam = params.get('setup');
     if (setupParam) {
-      setActiveSectionState('setup');
-      navigateHash('/setup', { replace: true });
+      setActiveSectionState('configuracion');
+      navigateHash('/configuracion/setup', { replace: true });
       if (setupParam === 'drive_connected') {
         notify('Google Drive conectado y carpeta Home autoconfigurada.', 'success');
       } else if (setupParam === 'missing_oauth') {
@@ -355,7 +362,7 @@ export function App() {
       } else if (setupParam === 'drive_error') {
         notify(params.get('msg') || 'No se pudo conectar con Google Drive.', 'error');
       }
-      window.history.replaceState({}, '', `${window.location.pathname}#/setup`);
+      window.history.replaceState({}, '', `${window.location.pathname}#/configuracion/setup`);
     }
   }, [loadSession, notify]);
 
@@ -458,24 +465,35 @@ export function App() {
           </div>
         </div>
 
-        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeSection === item.id;
+        <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+          {NAV_GROUP_ORDER.map((grp) => {
+            const groupItems = navItems.filter((item) => item.group === grp.id);
+            if (groupItems.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveSection(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
-                  active
-                    ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Icon className="h-4.5 w-4.5" />
-                {item.label}
-              </button>
+              <div key={grp.id} className="space-y-0.5">
+                <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                  {grp.label}
+                </p>
+                {groupItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = safeSection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveSection(item.id)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
+                        active
+                          ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                          : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -629,21 +647,13 @@ export function App() {
               }
               notify={notify}
             />
-          ) : safeSection === 'setup' ? (
-            <AdminSetupView notify={notify} />
-          ) : safeSection === 'avanzado' ? (
-            <AdminAvanzadoView notify={notify} />
+          ) : safeSection === 'configuracion' ? (
+            <AdminConfigHubView user={user} notify={notify} />
           ) : safeSection === 'asistente' && hasPermission(user, 'asistente:usar') ? (
             <GeminiChatWidget user={user} currentRoute={hashRoute.path} mode="page" />
-          ) : safeSection === 'mcp' ? (
-            <McpTokensView notify={notify} />
           ) : safeSection === 'auditoria' ? (
             <AuditoriaView notify={notify} />
-          ) : safeSection === 'usuarios' ||
-            safeSection === 'rbac' ||
-            safeSection === 'seed' ||
-            safeSection === 'planes' ||
-            safeSection === 'backups' ? (
+          ) : safeSection === 'usuarios' || safeSection === 'planes' ? (
             <AdminView activeSection={safeSection} currentUserId={user.id} notify={notify} />
           ) : safeSection === 'resumen' ||
             safeSection === 'estudiantes' ||

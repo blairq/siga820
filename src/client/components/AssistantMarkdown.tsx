@@ -27,6 +27,7 @@ const KNOWN_SIGA_ROUTE_PREFIXES = [
   '/backups',
   '/setup',
   '/avanzado',
+  '/configuracion',
   '/mcp',
   '/organigrama',
   '/asistente',
@@ -61,6 +62,7 @@ const ROUTE_LABELS: Record<string, string> = {
   '/backups': 'Respaldos',
   '/setup': 'Google Drive / Setup',
   '/avanzado': 'Opciones Avanzadas',
+  '/configuracion': 'Configuración del Sistema',
   '/mcp': 'MCP / Antigravity',
   '/organigrama': 'Organigrama',
   '/asistente': 'Asistente AI',
@@ -114,7 +116,7 @@ function renderInline(text: string, onNavigate?: (route: string) => void): React
   const tokens: ReactNode[] = [];
   // Detecta: [label](url) | **bold** | `code` | *italic* | (/ruta) o (#/ruta) | /ruta suelta
   const regex =
-    /(\[[^\]\n]+\]\((?:https?:\/\/|\/|#\/)[^)\s]+\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\(#?\/[a-z0-9_/-]+\)|(?<![a-zA-Z0-9_/:])#?\/(?:mapa|inscripciones|calendario_academico|calendario|documentacion|doc_institucional|doc_academica|legajo|constancia|mis-catedras|privacidad|estudiantes|validar-pdfs|mesas|planes|catedras|programas|resumen|usuarios|rbac|seed|backups|setup|avanzado|mcp|organigrama|asistente|auditoria)(?:\/[a-z0-9_-]+)*)/gi;
+    /(\[[^\]\n]+\]\((?:https?:\/\/|\/|#\/)[^)\s]+\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\(#?\/[a-z0-9_/-]+\)|(?<![a-zA-Z0-9_/:])#?\/(?:mapa|inscripciones|calendario_academico|calendario|documentacion|doc_institucional|doc_academica|legajo|constancia|mis-catedras|privacidad|estudiantes|validar-pdfs|mesas|planes|catedras|programas|resumen|usuarios|rbac|seed|backups|setup|avanzado|configuracion|mcp|organigrama|asistente|auditoria)(?:\/[a-z0-9_-]+)*)/gi;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
