@@ -128,7 +128,7 @@ export function HorarioCalendarPicker({
                     onChange={(e) => updateBlock(idx, { horaInicio: e.target.value })}
                     className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-xs"
                   />
-                  <span className="text-[10px] text-[var(--text-muted)]">a</span>
+                  <span className="text-[11px] text-[var(--text-muted)]">a</span>
                   <input
                     type="time"
                     value={b.horaFin}

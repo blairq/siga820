@@ -456,7 +456,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
                         </div>
                         <div className="h-3 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#0F2744] to-[#0D9488] transition-all duration-700"
+                            className="h-full rounded-full bg-[#0F2744] dark:bg-[#2DD4BF] transition-all duration-700"
                             style={{ width: `${Math.max(4, widthPct)}%` }}
                           />
                         </div>
@@ -592,7 +592,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
                           {e.carreras.map((c) => (
                             <span
                               key={c.planCodigo}
-                              className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]"
+                              className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]"
                             >
                               {c.planCodigo} ({c.cohorte})
                             </span>
@@ -639,7 +639,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
                               }
                             }}
                             title="Dar de baja estudiante (preserva historial académico)"
-                            className="rounded-lg border border-amber-500/35 px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                            className="rounded-lg border border-amber-500/35 px-2 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-500/10 dark:text-amber-300"
                             aria-label="Dar de baja estudiante"
                           >
                             Baja
@@ -708,12 +708,12 @@ export function SecretariaView({ activeSection, notify }: Props) {
                     </p>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                       d.estado_validacion === 'APROBADO'
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : d.estado_validacion === 'RECHAZADO'
                           ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                     }`}
                   >
                     {d.estado_validacion}
@@ -733,7 +733,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
               <div className="space-y-4">
                 <div className="flex items-start justify-between">
                   <div>
-                    <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
                       Visor PDF · {selectedDoc.storage_mode}
                     </p>
                     <h4 className="font-display text-lg font-bold">{selectedDoc.nombre_archivo}</h4>
@@ -801,7 +801,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
           <form onSubmit={handleExcepcion} className="siga-card w-full max-w-lg space-y-4 p-6">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-600">
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-600">
                   Acción Auditada · Secretaría
                 </p>
                 <h3 className="font-display text-xl font-bold">Inscripción por Excepción</h3>

@@ -142,7 +142,7 @@ const MESES = [
 const TIPO_COLORS: Record<TipoEventoCalendario, string> = {
   FERIADO: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
   INICIO_FIN: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-  EXAMEN: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  EXAMEN: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30',
   INSCRIPCION: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
   INSTITUCIONAL: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
   ACADEMICO: 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30',
@@ -489,7 +489,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
       <div className="siga-card space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
               Calendario Estudiantil Interactivo
             </p>
             <h2 className="font-display text-xl font-bold text-[var(--text)]">
@@ -634,7 +634,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                 className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-left text-xs transition hover:border-[var(--accent)]"
               >
                 <span className="truncate font-semibold">{m.nombre}</span>
-                <span className="ml-2 shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                <span className="ml-2 shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                   {m.horas} h/sem
                 </span>
               </button>
@@ -683,12 +683,12 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                             </p>
                             <p className="mt-0.5 text-xs font-bold leading-snug">{h.materiaNombre}</p>
                             {h.aula && (
-                              <p className="mt-1 flex items-center gap-1 text-[10px] opacity-80">
+                              <p className="mt-1 flex items-center gap-1 text-[11px] opacity-80">
                                 <MapPin className="h-3 w-3 shrink-0" /> {h.aula}
                               </p>
                             )}
                             {h.docentes && (
-                              <p className="mt-0.5 flex items-center gap-1 text-[10px] opacity-80">
+                              <p className="mt-0.5 flex items-center gap-1 text-[11px] opacity-80">
                                 <Users className="h-3 w-3 shrink-0" /> {h.docentes}
                               </p>
                             )}
@@ -746,7 +746,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-[var(--text-muted)]">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase text-[var(--text-muted)]">
             {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
               <div key={d} className="py-1">{d}</div>
             ))}
@@ -766,7 +766,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                       {cell.eventos.map((ev) => (
                         <div
                           key={`ev-${ev.id}`}
-                          className={`truncate rounded border px-1 py-0.5 text-[9px] font-bold ${TIPO_COLORS[ev.tipo]}`}
+                          className={`truncate rounded border px-1 py-0.5 text-[11px] font-bold ${TIPO_COLORS[ev.tipo]}`}
                         >
                           {ev.titulo}
                         </div>
@@ -774,7 +774,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                       {cell.mesas.map((m) => (
                         <div
                           key={`m-${m.id}`}
-                          className="truncate rounded border border-amber-500/40 bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-800 dark:text-amber-200"
+                          className="truncate rounded border border-amber-500/40 bg-amber-500/20 px-1 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-200"
                         >
                           Final: {m.materiaNombre}
                         </div>
@@ -784,7 +784,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                           key={`cl-${cl.catedraId}-${idx}`}
                           type="button"
                           onClick={() => openMateriaFicha(cl.catedraId)}
-                          className={`block w-full truncate rounded border px-1 py-0.5 text-left text-[9px] font-semibold ${
+                          className={`block w-full truncate rounded border px-1 py-0.5 text-left text-[11px] font-semibold ${
                             catedraColorMap.get(cl.catedraId) ?? MAT_COLORS[0]
                           }`}
                         >
@@ -841,23 +841,23 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                 >
                   <div className="flex items-center justify-between">
                     <p className="font-display text-xs font-bold text-[var(--accent)]">{mesNombre}</p>
-                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
                       {evsMes.length + mesasMes.length} hitos
                     </span>
                   </div>
                   <div className="mt-2 space-y-1">
                     {mesasMes.map((m) => (
-                      <p key={m.id} className="truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                      <p key={m.id} className="truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-200">
                         Final: {m.materiaNombre} ({m.fecha.slice(8, 10)}/{m.fecha.slice(5, 7)})
                       </p>
                     ))}
                     {evsMes.slice(0, 3).map((e) => (
-                      <p key={e.id} className="truncate text-[10px] text-[var(--text)]">
+                      <p key={e.id} className="truncate text-[11px] text-[var(--text)]">
                         • {e.fechaInicio.slice(8, 10)}/{e.fechaInicio.slice(5, 7)} {e.titulo}
                       </p>
                     ))}
                     {evsMes.length === 0 && mesasMes.length === 0 && (
-                      <p className="text-[10px] text-[var(--text-muted)]">
+                      <p className="text-[11px] text-[var(--text-muted)]">
                         Cursada regular ({horasSemanalesTotales} h/sem)
                       </p>
                     )}
@@ -884,7 +884,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
               data?.eventosAcademicos.map((ev) => (
               <div key={ev.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${TIPO_COLORS[ev.tipo]}`}>
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${TIPO_COLORS[ev.tipo]}`}>
                     {EVENTO_TIPO_LABELS[ev.tipo]}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -940,7 +940,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
               <div className="space-y-5 p-6">
                 <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] pb-4">
                   <div>
-                    <p className="font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+                    <p className="font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
                       {ficha.catedra.planNombre} · {ficha.catedra.materiaAnio}° Año · UC {ficha.catedra.materiaNumero} · Com. {ficha.catedra.comision}
                     </p>
                     <h3 className="mt-1 font-display text-xl font-bold">{ficha.catedra.materiaNombre}</h3>
@@ -990,7 +990,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                     {ficha.docentes.map((d) => (
                       <div key={d.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 text-xs">
                         <p className="font-bold">{d.nombreCompleto}</p>
-                        <p className="text-[10px] text-[var(--accent)]">{d.rolEnCatedra}</p>
+                        <p className="text-[11px] text-[var(--accent)]">{d.rolEnCatedra}</p>
                         <div className="mt-2 space-y-1 text-[11px] text-[var(--text-muted)]">
                           {d.email && (
                             <p className="flex items-center gap-1.5">
@@ -1003,7 +1003,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                             </p>
                           )}
                           {d.classroomCode && (
-                            <p className="font-mono text-[10px]">
+                            <p className="font-mono text-[11px]">
                               Classroom: <strong>{d.classroomCode}</strong>
                             </p>
                           )}
@@ -1018,7 +1018,7 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                 {ficha.programa && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5">
                     <div>
-                      <p className="text-[10px] font-bold uppercase text-[var(--accent)]">
+                      <p className="text-[11px] font-bold uppercase text-[var(--accent)]">
                         Programa Oficial · Ciclo {ficha.programa.cicloLectivo}
                       </p>
                       <p className="text-xs font-bold">{ficha.programa.titulo}</p>
@@ -1061,13 +1061,13 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                               )}
                               <span className="text-xs font-bold">{doc.titulo}</span>
                               {doc.unidadTema && (
-                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[9px] font-semibold">
+                                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold">
                                   {doc.unidadTema}
                                 </span>
                               )}
                             </div>
                             {doc.tamanoBytes > 0 && (
-                              <p className="text-[10px] text-[var(--text-muted)]">
+                              <p className="text-[11px] text-[var(--text-muted)]">
                                 {formatBytes(doc.tamanoBytes)}
                               </p>
                             )}

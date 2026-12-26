@@ -185,7 +185,7 @@ export function SearchableSelect({
             <div className="flex items-center gap-1.5 truncate">
               <span className="truncate font-medium text-[var(--text)]">{displayLabel}</span>
               {displayBadge && (
-                <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
                   {displayBadge}
                 </span>
               )}
@@ -289,7 +289,7 @@ export function SearchableSelect({
                           {opt.label}
                         </span>
                         {opt.badge && (
-                          <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
+                          <span className="shrink-0 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-muted)]">
                             {opt.badge}
                           </span>
                         )}

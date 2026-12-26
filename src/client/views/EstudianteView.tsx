@@ -409,7 +409,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <span className="font-display text-xl font-bold text-white">{pct}%</span>
-                    <span className="text-[9px] uppercase tracking-wider text-teal-200">avance</span>
+                    <span className="text-[11px] uppercase tracking-wider text-teal-200">avance</span>
                   </div>
                 </div>
                 <div className="text-xs">
@@ -420,7 +420,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                   <p className="mt-2 font-bold text-[#F59E0B]">
                     Prom: {activeCarrera.promedio.promedioTexto ?? '—'}
                   </p>
-                  <p className="max-w-[140px] truncate text-[10px] italic text-slate-300">
+                  <p className="max-w-[140px] truncate text-[11px] italic text-slate-300">
                     {activeCarrera.promedio.promedioEnLetras ?? 'sin notas'}
                   </p>
                 </div>
@@ -460,7 +460,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                     className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/70 p-3.5"
                   >
                     <div>
-                      <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
                         {v.tipo}
                       </span>
                       <p className="mt-1 text-sm font-semibold">{v.nombre}</p>
@@ -508,7 +508,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         )}
                       </div>
                       {m.parejaPedagogica && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                           <Users className="h-3 w-3" /> Pareja
                         </span>
                       )}
@@ -575,7 +575,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         </span>
                         <span className="text-sm font-semibold">{m.nombre}</span>
                         {m.catedra?.parejaPedagogica && (
-                          <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                          <span className="rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                             Pareja Pedagógica
                           </span>
                         )}
@@ -667,7 +667,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         </p>
                       )}
                       {!mf.habilitadaFinal && mf.faltantesFinal.length > 0 && (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-700 dark:text-amber-300">
+                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-800 dark:text-amber-300">
                           {mf.faltantesFinal.map((f, idx) => (
                             <li key={idx}>{f.motivo}</li>
                           ))}
@@ -720,7 +720,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
       {/* === MI LEGAJO DOCUMENTAL + ESCÁNER PDF CLIENT-SIDE === */}
       {activeSection === 'legajo' && (
         <div className="space-y-6">
-          <div className="relative overflow-hidden rounded-2xl border border-teal-500/30 bg-gradient-to-br from-[#0F2744] via-[#123654] to-[#0D9488] p-6 text-white shadow-lg">
+          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0F2744] p-6 text-white shadow-sm">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="max-w-xl">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-teal-100">
@@ -743,7 +743,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                   }}
                   className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-[#0F2744] shadow-md transition hover:scale-[1.02]"
                 >
-                  <Camera className="h-4.5 w-4.5 text-[#0D9488]" />
+                  <Camera className="h-4.5 w-4.5 text-[var(--accent)]" />
                   Abrir Escáner
                 </button>
                 <button
@@ -822,12 +822,12 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                     <div className="flex shrink-0 items-center gap-2">
                       {uploaded ? (
                         <span
-                          className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
                             uploaded.estado_validacion === 'APROBADO'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                               : uploaded.estado_validacion === 'RECHAZADO'
                                 ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                           }`}
                         >
                           {uploaded.estado_validacion}
@@ -880,12 +880,12 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         <td className="py-2.5 pr-3 text-[var(--text-muted)]">{formatBytes(doc.tamano_bytes)}</td>
                         <td className="py-2.5 pr-3">
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                               doc.estado_validacion === 'APROBADO'
                                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                 : doc.estado_validacion === 'RECHAZADO'
                                   ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                             }`}
                           >
                             {doc.estado_validacion}

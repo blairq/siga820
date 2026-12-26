@@ -356,7 +356,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
               <ArrowLeft className="h-4 w-4" /> Volver a Planes
             </button>
             <div>
-              <p className="font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+              <p className="font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
                 {detalle?.codigo ?? selectedCodigo} · {detalle?.vigente ? 'VIGENTE' : 'HISTÓRICO'}
               </p>
               <h2 className="font-display text-xl font-bold">
@@ -411,7 +411,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-[var(--border)] text-[10px] uppercase text-[var(--text-muted)]">
+                        <tr className="border-b border-[var(--border)] text-[11px] uppercase text-[var(--text-muted)]">
                           <th className="px-4 py-2.5">N°</th>
                           <th className="px-4 py-2.5">Unidad Curricular</th>
                           <th className="px-4 py-2.5">Régimen</th>
@@ -428,7 +428,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                             <td className="px-4 py-2.5 font-semibold">
                               {m.nombre}
                               {m.parejaPedagogica && (
-                                <span className="ml-2 rounded bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-bold text-violet-700 dark:text-violet-300">
+                                <span className="ml-2 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-bold text-violet-700 dark:text-violet-300">
                                   Pareja Pedagógica
                                 </span>
                               )}
@@ -446,7 +446,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                                   const prevMat = detalle.materias.find((x) => x.id !== m.id);
                                   setCReqMatId(prevMat ? String(prevMat.id) : '');
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2 py-1 text-[10px] font-semibold hover:border-[var(--accent)]"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:border-[var(--accent)]"
                               >
                                 <GitBranch className="h-3 w-3 text-[var(--accent)]" />
                                 {m.correlatividades.length} regla(s)
@@ -621,7 +621,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
             <div className="w-full max-w-lg space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-mono text-[10px] uppercase text-[var(--accent)]">Correlatividades</p>
+                  <p className="font-mono text-[11px] uppercase text-[var(--accent)]">Correlatividades</p>
                   <h3 className="font-display text-base font-bold">
                     {correlMat.numero}. {correlMat.nombre}
                   </h3>
@@ -643,7 +643,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                         className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
                       >
                         <div>
-                          <span className="font-mono text-[10px] font-bold text-[var(--accent)]">
+                          <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
                             {cr.tipo}
                           </span>
                           <p className="text-xs font-semibold">
@@ -804,10 +804,10 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                   <img src={p.imagenPortada} alt={p.nombre} className="h-full w-full object-cover" />
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-[#08121E]/85 via-transparent to-transparent" />
-                <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#0F2744]">
+                <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#0F2744]">
                   {p.codigo}
                 </span>
-                <span className="absolute bottom-2.5 right-3 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[10px] font-bold text-white shadow">
+                <span className="absolute bottom-2.5 right-3 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-bold text-white shadow">
                   Abrir materias →
                 </span>
               </div>
@@ -816,7 +816,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                   {p.nombre}
                 </h4>
                 <p className="mt-1 text-xs text-[var(--text-muted)]">{p.normativa}</p>
-                <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
                   <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5">{p.totalUC} UC</span>
                   {p.totalHC && (
                     <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5">
@@ -829,7 +829,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                     </span>
                   )}
                   {p.tieneTripleEje && (
-                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
+                    <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-300">
                       Triple eje
                     </span>
                   )}
@@ -876,7 +876,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                 className="min-w-0 flex-1 text-left hover:text-[var(--accent)]"
               >
                 <p className="truncate font-semibold">{h.nombre}</p>
-                <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                <p className="font-mono text-[11px] text-[var(--text-muted)]">
                   {h.codigo} · {h.totalUC} UC
                 </p>
               </button>
@@ -884,7 +884,7 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
                 <button
                   type="button"
                   onClick={() => openPlan(h.codigo)}
-                  className="rounded-lg border border-[var(--border)] px-2 py-1 text-[10px] font-semibold hover:bg-[var(--surface)]"
+                  className="rounded-lg border border-[var(--border)] px-2 py-1 text-[11px] font-semibold hover:bg-[var(--surface)]"
                 >
                   <BookOpen className="inline h-3 w-3" /> Ver
                 </button>

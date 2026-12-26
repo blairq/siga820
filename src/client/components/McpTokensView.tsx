@@ -312,18 +312,18 @@ export function McpTokensView({ notify }: Props) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold">{t.nombre}</span>
-                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px]">
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px]">
                       {t.tokenPrefix}
                     </span>
-                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                       {t.rol}
                     </span>
                     {t.activo ? (
-                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                         Activo
                       </span>
                     ) : (
-                      <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-600">
+                      <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-600">
                         {t.expirado ? 'Expirado' : 'Revocado'}
                       </span>
                     )}

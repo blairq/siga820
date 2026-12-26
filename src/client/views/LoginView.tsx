@@ -32,33 +32,33 @@ const ROLE_META: Record<
 > = {
   ESTUDIANTE: {
     icon: GraduationCap,
-    color: 'from-[#0D9488] to-[#0F766E]',
+    color: 'bg-[#0A6E66]',
     badge: 'Portal Alumno',
     desc: 'Mapa de correlatividades, inscripciones, escáner PDF y analítico.',
   },
   DOCENTE: {
     icon: BookOpen,
-    color: 'from-[#16375E] to-[#0F2744]',
+    color: 'bg-[#0F2744]',
     badge: 'Cátedra & Privacidad',
-    desc: 'Carga de notas RAM append-only, parejas pedagógicas y visibilidad.',
+    desc: 'Carga de notas RAM append-only, parejas pedagógicas y privacidad.',
   },
   SECRETARIA: {
     icon: Building2,
-    color: 'from-[#D97706] to-[#B45309]',
+    color: 'bg-[#9A4A03]',
     badge: 'Gestión Académica',
     desc: 'Validación de PDFs, excepciones auditadas, mesas y constancias.',
   },
   ADMIN: {
     icon: Settings2,
-    color: 'from-[#0F2744] to-[#0D9488]',
+    color: 'bg-[#16375E]',
     badge: 'Administración Total',
-    desc: 'Roles, planes, carga de Seed Data JSON y respaldos Drive/FUSE.',
+    desc: 'Roles, planes DCI, carga Seed Data JSON y respaldos Drive/FUSE.',
   },
   AUDITORIA: {
     icon: Eye,
-    color: 'from-[#475569] to-[#334155]',
+    color: 'bg-[#334155]',
     badge: 'Solo Lectura · Chubut',
-    desc: 'Supervisión ministerial (isfd820@chubut.edu.ar) y bitácora inmutable.',
+    desc: 'Supervisión ministerial (isfd820@chubut.edu.ar) y bitácora oficial.',
   },
 };
 
@@ -142,19 +142,13 @@ export function LoginView({
           </div>
 
           <div className="relative z-10 my-10 max-w-xl lg:my-auto">
-            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-teal-200 backdrop-blur-md">
-              <Sparkles className="h-3.5 w-3.5 text-[#F59E0B]" />
-              Sistema Integral de Gestión Académica · ISET N° 820
-            </div>
             <h1 className="font-display text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl xl:text-6xl">
               Tu trayectoria técnica,{' '}
-              <span className="bg-gradient-to-r from-[#2DD4BF] to-[#F59E0B] bg-clip-text text-transparent">
-                clara y sin papeles
-              </span>
+              <span className="text-[#5EEAD4]">clara y sin papeles</span>
             </h1>
-            <p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-200/90 sm:text-base">
-              Correlatividades verificadas sobre los 5 Diseños Curriculares oficiales del Chubut,
-              escáner documental móvil directo a PDF desde tu celular y sincronización con Google Calendar.
+            <p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-200 sm:text-base">
+              Sistema Integral de Gestión Académica del ISET N° 820: correlatividades verificadas sobre los
+              5 Diseños Curriculares del Chubut, escáner documental móvil directo a PDF y Google Calendar.
             </p>
 
             <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -165,11 +159,11 @@ export function LoginView({
               ].map((item) => (
                 <div
                   key={item.title}
-                  className="rounded-xl border border-white/15 bg-[#0F2744]/55 p-3.5 backdrop-blur-md"
+                  className="rounded-xl border border-white/15 bg-[#0F2744]/75 p-3.5"
                 >
-                  <item.icon className="h-4 w-4 text-[#2DD4BF]" />
+                  <item.icon className="h-4 w-4 text-[#5EEAD4]" />
                   <p className="mt-2 text-xs font-semibold text-white">{item.title}</p>
-                  <p className="text-[11px] text-slate-300">{item.sub}</p>
+                  <p className="text-xs text-slate-200">{item.sub}</p>
                 </div>
               ))}
             </div>
@@ -184,11 +178,8 @@ export function LoginView({
         <section className="patagonia-grid flex flex-col justify-center p-6 sm:p-10 lg:col-span-6 xl:col-span-5 lg:p-12">
           <div className="mx-auto w-full max-w-md animate-fade-up">
             <div className="mb-6">
-              <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-                SIGA 820
-              </p>
-              <h2 className="mt-1 font-display text-3xl font-bold tracking-tight text-[var(--text)]">
-                Ingresar al portal
+              <h2 className="font-display text-3xl font-bold tracking-tight text-[var(--text)]">
+                Ingresar a SIGA 820
               </h2>
               <p className="mt-1.5 text-sm text-[var(--text-muted)]">
                 Exclusivo para cuentas institucionales{' '}
@@ -208,7 +199,7 @@ export function LoginView({
             {/* Official Google SSO Button */}
             <a
               href="/api/auth/google/start"
-              className="group flex w-full items-center justify-center gap-3 rounded-xl bg-[#0F2744] px-5 py-3.5 text-sm font-semibold text-white shadow-lg shadow-[#0F2744]/20 transition hover:bg-[#16375E] dark:bg-[#0D9488] dark:shadow-[#0D9488]/20 dark:hover:bg-[#0F766E]"
+              className="group flex w-full items-center justify-center gap-3 rounded-xl bg-[#0F2744] px-5 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#16375E] dark:bg-[#0A6E66] dark:hover:bg-[#0F766E]"
             >
               <svg className="h-5 w-5 rounded-full bg-white p-0.5" viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -219,7 +210,7 @@ export function LoginView({
               Continuar con Google Institucional
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </a>
-            <p className="mt-2.5 flex items-start justify-center gap-1.5 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
+            <p className="mt-2.5 flex items-start justify-center gap-1.5 text-center text-xs leading-relaxed text-[var(--text-muted)]">
               <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
               <span>
                 Con 1 clic integrás tu cuenta <code className="font-mono font-semibold">@isettrelew.edu.ar</code> y recibís alertas de clases y exámenes directo en el Google Calendar de tu celular.
@@ -231,7 +222,7 @@ export function LoginView({
               <div className="mt-7">
                 <div className="relative mb-4 flex items-center">
                   <div className="flex-grow border-t border-[var(--border)]" />
-                  <span className="mx-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--amber-soft)] px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  <span className="mx-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--amber-soft)] px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                     Modo Demo · 1 clic por rol
                   </span>
                   <div className="flex-grow border-t border-[var(--border)]" />
@@ -251,7 +242,7 @@ export function LoginView({
                         className="siga-card group flex w-full items-center gap-3.5 p-3.5 text-left transition hover:-translate-y-0.5 hover:border-[var(--accent)] disabled:opacity-60"
                       >
                         <div
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${meta.color} text-white shadow-sm`}
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${meta.color} text-white shadow-sm`}
                         >
                           <Icon className="h-5 w-5" />
                         </div>
@@ -260,7 +251,7 @@ export function LoginView({
                             <span className="truncate text-sm font-bold text-[var(--text)]">
                               {ROL_LABELS[u.rol]}
                             </span>
-                            <span className="hidden rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] sm:inline">
+                            <span className="hidden rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)] sm:inline">
                               {meta.badge}
                             </span>
                           </div>

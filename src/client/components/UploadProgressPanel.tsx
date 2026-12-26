@@ -36,11 +36,11 @@ export function UploadProgressPanel({ state, onPause, onResume, onCancel }: Prop
           ) : isError ? (
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
           ) : (
-            <UploadCloud className={`h-5 w-5 shrink-0 text-[#0D9488] ${isWorking ? 'animate-pulse' : ''}`} />
+            <UploadCloud className={`h-5 w-5 shrink-0 text-[var(--accent)] ${isWorking ? 'animate-pulse' : ''}`} />
           )}
           <div className="min-w-0">
             <p className="truncate text-xs font-bold text-[var(--text)]">{state.fileName}</p>
-            <p className="font-mono text-[10px] text-[var(--text-muted)]">
+            <p className="font-mono text-[11px] text-[var(--text-muted)]">
               {formatBytes(state.uploadedBytes)} / {formatBytes(state.totalBytes)} · Bloque{' '}
               {state.currentChunk}/{state.totalChunks} ({state.percent}%)
             </p>

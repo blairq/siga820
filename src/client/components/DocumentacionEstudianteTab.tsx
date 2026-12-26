@@ -67,32 +67,32 @@ function ResourceBadge({ tipo }: { tipo: TipoRecursoDoc | 'ARCHIVO' | 'URL' }) {
   switch (tipo) {
     case 'YOUTUBE':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
           <Youtube className="h-3 w-3" /> YouTube
         </span>
       );
     case 'VIDEO':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2 py-0.5 text-[11px] font-bold text-purple-700 dark:text-purple-300">
           <Film className="h-3 w-3" /> Video
         </span>
       );
     case 'PDF':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-700 dark:text-sky-300">
           <FileText className="h-3 w-3" /> PDF
         </span>
       );
     case 'ENLACE':
     case 'URL':
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
           <LinkIcon className="h-3 w-3" /> Enlace
         </span>
       );
     default:
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
           <FileText className="h-3 w-3" /> Archivo
         </span>
       );
@@ -215,7 +215,7 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
       {/* Encabezado y buscador */}
       <div className="siga-card flex flex-wrap items-center justify-between gap-4 p-5">
         <div>
-          <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+          <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
             Centro de Documentación · ISET N° 820
           </p>
           <h2 className="font-display text-xl font-bold text-[var(--text)]">
@@ -295,7 +295,7 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-5 py-3.5">
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                      <span className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                         {cat.materiaAnio}° Año · UC {cat.materiaNumero}
                       </span>
                       <span className="text-[11px] text-[var(--text-muted)]">
@@ -328,11 +328,11 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
                           <div className="flex flex-wrap items-center gap-2">
                             <ResourceBadge tipo={doc.tipoRecurso} />
                             {doc.unidadTema && (
-                              <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                              <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
                                 {doc.unidadTema}
                               </span>
                             )}
-                            <span className="text-[10px] text-[var(--text-muted)]">
+                            <span className="text-[11px] text-[var(--text-muted)]">
                               {formatDateAR(doc.createdAt)}
                               {doc.tamanoBytes > 0 ? ` · ${formatBytes(doc.tamanoBytes)}` : ''}
                             </span>
@@ -421,11 +421,11 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <ResourceBadge tipo={doc.tipoRecurso} />
-                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
                       {doc.categoria}
                     </span>
                     {doc.destacado && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                         <Star className="h-3 w-3" /> Destacado
                       </span>
                     )}
@@ -493,11 +493,11 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <ResourceBadge tipo={doc.tipoRecurso} />
-                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
                           {doc.categoria}
                         </span>
                         {doc.planNombre && (
-                          <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                          <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                             {doc.planNombre}
                           </span>
                         )}
@@ -541,10 +541,10 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                        <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                           {p.materiaAnio}° Año · UC {p.materiaNumero}
                         </span>
-                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                        <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
                           Ciclo {p.cicloLectivo}
                         </span>
                       </div>

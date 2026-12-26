@@ -356,7 +356,7 @@ export function App() {
             <p className="font-display text-lg font-bold leading-tight text-[var(--text)]">
               SIGA 820
             </p>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
               ISET N° 820 · Trelew
             </p>
           </div>
@@ -387,7 +387,7 @@ export function App() {
         {/* Quick demo role switcher */}
         {authMode === 'demo' && demoUsers.length > 0 && (
           <div className="border-t border-[var(--border)] p-3">
-            <p className="mb-1.5 px-2 font-mono text-[9px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+            <p className="mb-1.5 px-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
               Cambiar rol demo
             </p>
             <select
@@ -407,7 +407,7 @@ export function App() {
         <div className="border-t border-[var(--border)] p-3">
           <div className="mb-2 px-2">
             <p className="truncate text-xs font-bold">{user.nombre}</p>
-            <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">{user.email}</p>
+            <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">{user.email}</p>
           </div>
           <div className="flex gap-2">
             <button
@@ -477,7 +477,7 @@ export function App() {
               </span>
             )}
             {authMode === 'demo' && (
-              <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                 Modo Demo
               </span>
             )}
@@ -572,7 +572,7 @@ export function App() {
                 setActiveSection(item.id);
                 setMobileMoreOpen(false);
               }}
-              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
+              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
               }`}
             >
@@ -585,7 +585,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setMobileMoreOpen((v) => !v)}
-            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
+            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition ${
               mobileMoreOpen || navItems.slice(4).some((n) => n.id === activeSection)
                 ? 'text-[var(--accent)]'
                 : 'text-[var(--text-muted)]'

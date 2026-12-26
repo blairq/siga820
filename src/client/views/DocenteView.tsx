@@ -401,12 +401,12 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                             {cat.planCodigo} · UC {cat.materiaNumero}
                           </span>
                           {cat.parejaPedagogica && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                               <Users className="h-3 w-3" /> Pareja Pedagógica
                             </span>
                           )}
                         </div>
-                        <h3 className="mt-3 font-display text-lg font-bold leading-snug text-[var(--text)] group-hover:text-[#0D9488]">
+                        <h3 className="mt-3 font-display text-lg font-bold leading-snug text-[var(--text)] group-hover:text-[var(--accent)]">
                           {cat.materiaNombre}
                         </h3>
                         <p className="mt-1 text-xs font-medium text-[var(--text-muted)]">
@@ -424,7 +424,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                         </div>
                       </div>
 
-                      <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs font-bold text-[#0D9488]">
+                      <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs font-bold text-[var(--accent)]">
                         <span>Abrir materia y nómina</span>
                         <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
                       </div>
@@ -452,14 +452,14 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                             className="cursor-pointer border-b border-[var(--border)]/60 transition hover:bg-[var(--bg-subtle)]/70"
                           >
                             <td className="px-4 py-3">
-                              <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                              <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                                 {cat.planCodigo} · UC {cat.materiaNumero}
                               </span>
                             </td>
                             <td className="px-4 py-3">
                               <p className="font-semibold text-[var(--text)]">{cat.materiaNombre}</p>
                               {cat.parejaPedagogica && (
-                                <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                                <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                                   <Users className="h-3 w-3" /> Pareja Pedagógica
                                 </span>
                               )}
@@ -494,7 +494,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
             /* -------- VISTA ENFOCADA DE LA CÁTEDRA ACTIVA -------- */
             <div className="space-y-5">
               {/* Banner destacado de la materia seleccionada */}
-              <div className="rounded-2xl bg-gradient-to-r from-[#0F2744] via-[#123659] to-[#0D9488] p-5 text-white shadow-lg">
+              <div className="rounded-2xl border border-white/10 bg-[#0F2744] p-5 text-white shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
@@ -528,14 +528,14 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                 <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-emerald-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-300/40">
+                      <span className="rounded-full bg-emerald-400/20 px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-300/40">
                         ● Viendo Cátedra Activa
                       </span>
                       <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold">
                         {selectedCat.planCodigo} · UC {selectedCat.materiaNumero}
                       </span>
                       {selectedCat.parejaPedagogica && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/25 px-2.5 py-0.5 text-[10px] font-bold text-violet-100">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/25 px-2.5 py-0.5 text-[11px] font-bold text-violet-100">
                           <Users className="h-3 w-3" /> Pareja Pedagógica
                         </span>
                       )}
@@ -556,7 +556,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                   <div className="flex items-center gap-2">
                     <div className="rounded-xl bg-white/15 px-4 py-2 text-center backdrop-blur-sm">
                       <p className="font-mono text-xl font-extrabold leading-none">{alumnos.length}</p>
-                      <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/80">
+                      <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-wider text-white/80">
                         Estudiantes
                       </p>
                     </div>
@@ -651,7 +651,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                           onClick={() => setSoloInscriptos((v) => !v)}
                           className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
                             soloInscriptos
-                              ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-[#0D9488]'
+                              ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-[var(--accent)]'
                               : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-muted)]'
                           }`}
                         >
@@ -691,7 +691,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                               </p>
                             </div>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                                 a.estado === 'APROBADA'
                                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                   : a.estado === 'REGULAR'
@@ -759,7 +759,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                               </td>
                               <td className="py-2.5 pr-3">
                                 <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                                     a.estado === 'APROBADA'
                                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                       : a.estado === 'REGULAR'
@@ -909,7 +909,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           {/* Live student preview card */}
           <div className="lg:col-span-5">
             <div className="siga-card sticky top-20 p-5">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+              <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)]">
                 Vista previa en vivo
               </p>
               <h4 className="mt-1 font-display text-lg font-bold">Así te ven tus estudiantes</h4>
@@ -963,7 +963,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
           <form onSubmit={handleSaveGrade} className="siga-card w-full max-w-md space-y-4 p-6">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
                 Nuevo registro append-only
               </p>
               <h3 className="font-display text-xl font-bold">
@@ -1057,7 +1057,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           <div className="siga-card w-full max-w-lg space-y-4 p-6">
             <div className="flex items-start justify-between">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
                   Historial académico inmutable
                 </p>
                 <h3 className="font-display text-lg font-bold">
@@ -1083,7 +1083,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                   >
                     <div>
                       <p className="font-semibold">
-                        {h.condicion} · <span className="font-mono text-[10px] text-[var(--text-muted)]">{h.instancia}</span>
+                        {h.condicion} · <span className="font-mono text-[11px] text-[var(--text-muted)]">{h.instancia}</span>
                       </p>
                       <p className="text-[11px] text-[var(--text-muted)]">{formatDateAR(h.fecha)}</p>
                     </div>

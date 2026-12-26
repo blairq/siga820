@@ -346,10 +346,10 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
           <div key={cat.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                   {cat.planCodigo} · UC {cat.materiaNumero}
                 </span>
-                <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold">
+                <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
                   Ciclo {cat.cicloLectivo} · {cat.cuatrimestre} · Com. {cat.comision}
                 </span>
               </div>
@@ -361,7 +361,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 {cat.docentes.map((d) => (
                   <span
                     key={d.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-0.5 text-[10px] font-semibold"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-0.5 text-[11px] font-semibold"
                   >
                     {d.nombreCompleto} ({d.rolEnCatedra})
                     {canEdit && (

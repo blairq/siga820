@@ -325,10 +325,10 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
       {/* === PESTAÑA: CARGA MANUAL DE SEED DATA (GITIGNORED → PRODUCCIÓN) === */}
       {activeSection === 'seed' && (
         <div className="space-y-6">
-          <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-gradient-to-br from-[#0F2744] via-[#123154] to-[#0D9488] p-6 text-white shadow-lg">
+          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0F2744] p-6 text-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="max-w-2xl">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-teal-100">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-teal-100">
                   <ShieldCheck className="h-3.5 w-3.5" /> Privacidad garantizada · Gitignored
                 </span>
                 <h2 className="mt-2 font-display text-2xl font-bold">
@@ -678,12 +678,12 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                     <td className="py-2.5 pr-3 font-semibold">
                       {u.nombre}
                       {isSelf && (
-                        <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[9px] font-bold text-[var(--accent)]">
+                        <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                           Tu sesión
                         </span>
                       )}
                       {!u.activo && (
-                        <span className="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-600">
+                        <span className="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold text-rose-600">
                           Inactivo
                         </span>
                       )}

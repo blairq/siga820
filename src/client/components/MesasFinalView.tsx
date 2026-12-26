@@ -480,7 +480,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
               <ArrowLeft className="h-4 w-4" /> Volver a Mesas
             </button>
             <div>
-              <p className="font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+              <p className="font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
                 {detalle?.mesa.planNombre} · {detalle?.mesa.llamado} · {formatDateAR(detalle?.mesa.fecha)}
                 {detalle?.mesa.hora ? ` ${detalle.mesa.hora} hs` : ''}
               </p>
@@ -621,7 +621,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                         <p className="text-xs font-bold">
                           {a.nombreArchivo}{' '}
                           {a.numeroActa && (
-                            <span className="ml-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                            <span className="ml-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] text-[var(--accent)]">
                               Acta {a.numeroActa}
                             </span>
                           )}
@@ -686,7 +686,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[var(--border)] text-[10px] uppercase text-[var(--text-muted)]">
+                      <tr className="border-b border-[var(--border)] text-[11px] uppercase text-[var(--text-muted)]">
                         <th className="px-4 py-2.5">Estudiante</th>
                         <th className="px-4 py-2.5">DNI</th>
                         <th className="px-4 py-2.5">Condición Mesa</th>
@@ -706,7 +706,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                           </td>
                           <td className="px-4 py-2.5">{al.condicionMesa}</td>
                           <td className="px-4 py-2.5">
-                            <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-bold">
+                            <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-bold">
                               {al.asistencia ?? al.estadoInscripcion}
                             </span>
                           </td>
@@ -772,7 +772,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
             >
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-mono text-[10px] uppercase text-[var(--accent)]">Resultado de Mesa</p>
+                  <p className="font-mono text-[11px] uppercase text-[var(--accent)]">Resultado de Mesa</p>
                   <h4 className="font-display text-base font-bold">{resTarget.nombreCompleto}</h4>
                 </div>
                 <button type="button" onClick={() => setResTarget(null)}>
@@ -1022,7 +1022,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
           onClick={() => setOnlyMyMesas((v) => !v)}
           className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
             onlyMyMesas
-              ? 'border-[#0D9488] bg-[#0D9488]/15 text-[#0D9488]'
+              ? 'border-[#0D9488] bg-[#0D9488]/15 text-[var(--accent)]'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
           }`}
         >
@@ -1034,7 +1034,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
           onClick={() => setOnlyMissingActa((v) => !v)}
           className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
             onlyMissingActa
-              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
               : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
           }`}
         >
@@ -1061,7 +1061,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       m.estado === 'ABIERTA'
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                         : m.estado === 'SUSPENDIDA'
@@ -1074,11 +1074,11 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                   <span className="font-mono text-xs font-bold text-[var(--accent)]">
                     {formatDateAR(m.fecha)} {m.hora ? `· ${m.hora}` : ''}
                   </span>
-                  <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold">
+                  <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
                     {m.planNombre} · {m.materiaAnio}° Año · {m.llamado}
                   </span>
                   {m.esTribunal && (
-                    <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
+                    <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-bold text-violet-700 dark:text-violet-300">
                       Sos tribunal
                     </span>
                   )}

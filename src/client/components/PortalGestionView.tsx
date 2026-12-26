@@ -293,14 +293,14 @@ function ProgramasAbmPanel({
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                       {p.planNombre}
                     </span>
-                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold">
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold">
                       {p.materiaAnio}° Año · UC {p.materiaNumero} · Ciclo {p.cicloLectivo}
                     </span>
                     {p.tamanoBytes > 0 && (
-                      <span className="text-[10px] text-[var(--text-muted)]">
+                      <span className="text-[11px] text-[var(--text-muted)]">
                         {formatBytes(p.tamanoBytes)}
                       </span>
                     )}
@@ -566,16 +566,16 @@ function PortalDocsAbmPanel({
             <div key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold">
+                  <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold">
                     {d.categoria}
                   </span>
                   {d.planNombre && (
-                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                       {d.planNombre}
                     </span>
                   )}
                   {d.destacado && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-600">
                       <Star className="h-3 w-3" /> Destacado
                     </span>
                   )}
@@ -811,7 +811,7 @@ function CalendarioAbmPanel({
             <div key={ev.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                  <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                     {EVENTO_TIPO_LABELS[ev.tipo]}
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
@@ -819,7 +819,7 @@ function CalendarioAbmPanel({
                     {ev.fechaFin !== ev.fechaInicio ? ` → ${formatDateAR(ev.fechaFin)}` : ''}
                   </span>
                   {ev.planNombre && (
-                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px]">
+                    <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px]">
                       {ev.planNombre}
                     </span>
                   )}

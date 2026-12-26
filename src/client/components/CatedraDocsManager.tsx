@@ -323,7 +323,7 @@ export function CatedraDocsManager({ catedraId, catedraLabel, canManage, notify 
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent)]">
                       {doc.tipoRecurso === 'YOUTUBE' ? (
                         <Youtube className="h-3 w-3" />
                       ) : doc.tipoRecurso === 'VIDEO' ? (
@@ -336,11 +336,11 @@ export function CatedraDocsManager({ catedraId, catedraLabel, canManage, notify 
                       {doc.tipoRecurso}
                     </span>
                     {doc.unidadTema && (
-                      <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                      <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
                         {doc.unidadTema}
                       </span>
                     )}
-                    <span className="text-[10px] text-[var(--text-muted)]">
+                    <span className="text-[11px] text-[var(--text-muted)]">
                       {formatDateAR(doc.createdAt)}
                       {doc.tamanoBytes > 0 ? ` · ${formatBytes(doc.tamanoBytes)}` : ''}
                     </span>

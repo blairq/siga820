@@ -419,15 +419,15 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                             planColorMap.get(b.planId) ?? PLAN_PALETTE[0]
                           }`}
                         >
-                          <p className="font-mono text-[10px] font-bold">
+                          <p className="font-mono text-[11px] font-bold">
                             {b.horaInicio}–{b.horaFin}
                           </p>
                           <p className="mt-0.5 text-[11px] font-bold leading-tight">{b.materiaNombre}</p>
-                          <p className="mt-0.5 text-[9px] opacity-85">
+                          <p className="mt-0.5 text-[11px] opacity-85">
                             {b.planNombre} · {b.materiaAnio}° · Com. {b.comision}
                           </p>
                           {b.aula && (
-                            <p className="mt-0.5 flex items-center gap-0.5 text-[9px] opacity-85">
+                            <p className="mt-0.5 flex items-center gap-0.5 text-[11px] opacity-85">
                               <MapPin className="h-2.5 w-2.5" /> {b.aula}
                             </p>
                           )}
@@ -474,7 +474,7 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase text-[var(--text-muted)]">
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase text-[var(--text-muted)]">
             {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((x) => (
               <div key={x} className="py-1">{x}</div>
             ))}
@@ -489,10 +489,10 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
               >
                 {cell.day && (
                   <>
-                    <p className="font-mono text-[10px] font-bold text-[var(--text-muted)]">{cell.day}</p>
+                    <p className="font-mono text-[11px] font-bold text-[var(--text-muted)]">{cell.day}</p>
                     <div className="mt-0.5 space-y-0.5">
                       {cell.evs.map((e) => (
-                        <div key={e.id} className="truncate rounded bg-rose-500/15 px-1 text-[9px] font-bold text-rose-700 dark:text-rose-300">
+                        <div key={e.id} className="truncate rounded bg-rose-500/15 px-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
                           {e.titulo}
                         </div>
                       ))}
@@ -501,7 +501,7 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                           key={`${b.catedraId}-${i}`}
                           type="button"
                           onClick={() => setSelectedBloque(b)}
-                          className={`block w-full truncate rounded border px-1 text-left text-[9px] font-semibold ${
+                          className={`block w-full truncate rounded border px-1 text-left text-[11px] font-semibold ${
                             planColorMap.get(b.planId) ?? PLAN_PALETTE[0]
                           }`}
                         >
@@ -509,7 +509,7 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                         </button>
                       ))}
                       {cell.clases.length > 3 && (
-                        <p className="text-[9px] text-[var(--text-muted)]">
+                        <p className="text-[11px] text-[var(--text-muted)]">
                           +{cell.clases.length - 3} más
                         </p>
                       )}
@@ -562,13 +562,13 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
                 >
                   <p className="font-display text-xs font-bold text-[var(--accent)]">{mesNombre}</p>
                   {evsMes.length === 0 ? (
-                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                    <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                       Cursada regular ({filteredBloques.length} bloques/sem)
                     </p>
                   ) : (
                     <div className="mt-1.5 space-y-1">
                       {evsMes.slice(0, 3).map((e) => (
-                        <p key={e.id} className="truncate text-[10px] font-semibold">
+                        <p key={e.id} className="truncate text-[11px] font-semibold">
                           • {e.fechaInicio.slice(8, 10)}/{e.fechaInicio.slice(5, 7)} {e.titulo}
                         </p>
                       ))}
@@ -587,7 +587,7 @@ export function CalendarioCatedrasCapasView({ notify }: Props) {
           <div className="w-full max-w-md space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+                <p className="font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
                   {selectedBloque.planNombre} · {selectedBloque.materiaAnio}° Año · Com. {selectedBloque.comision}
                 </p>
                 <h4 className="font-display text-base font-bold">{selectedBloque.materiaNombre}</h4>

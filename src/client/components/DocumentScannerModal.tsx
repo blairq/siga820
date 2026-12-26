@@ -1055,7 +1055,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                 } ${canJump ? 'cursor-pointer' : 'cursor-default'}`}
               >
                 <span
-                  className={`inline-flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                  className={`inline-flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                     isCurrent
                       ? 'bg-white text-[#0F2744]'
                       : isDone
@@ -1083,7 +1083,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
             type="button"
             onClick={() => setErrorMsg(null)}
             aria-label="Ocultar aviso"
-            className="text-amber-700 dark:text-amber-300 hover:opacity-75 shrink-0"
+            className="text-amber-800 dark:text-amber-300 hover:opacity-75 shrink-0"
           >
             <IconClose />
           </button>
@@ -1432,7 +1432,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                       />
                       <span className="min-w-0">
                         <span className="block text-xs font-semibold truncate">{chip.label}</span>
-                        <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 truncate">
                           {chip.hint}
                         </span>
                       </span>
@@ -1596,7 +1596,7 @@ export const DocumentScannerModal: React.FC<DocumentScannerModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setStep(1)}
-                    className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#0D9488] hover:bg-teal-50/50 dark:hover:bg-teal-950/30 min-h-[150px] text-slate-600 dark:text-slate-300 hover:text-[#0D9488] transition-colors"
+                    className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-[#0D9488] hover:bg-teal-50/50 dark:hover:bg-teal-950/30 min-h-[150px] text-slate-600 dark:text-slate-300 hover:text-[var(--accent)] transition-colors"
                   >
                     <IconPlus />
                     <span className="text-xs font-semibold">Agregar página</span>

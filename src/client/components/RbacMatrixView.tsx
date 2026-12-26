@@ -106,7 +106,7 @@ const RISK_BADGE: Record<NivelRiesgo, { label: string; cls: string }> = {
   },
   write: {
     label: 'Escritura',
-    cls: 'bg-amber-500/12 text-amber-700 border-amber-500/25 dark:text-amber-300',
+    cls: 'bg-amber-500/12 text-amber-800 border-amber-500/25 dark:text-amber-300',
   },
   critical: {
     label: 'Crítico',
@@ -245,13 +245,13 @@ export function RbacMatrixView({ notify }: Props) {
   return (
     <div className="space-y-6 animate-fade-up">
       {/* Hero Banner */}
-      <div className="relative overflow-hidden rounded-2xl border border-[var(--border)] bg-gradient-to-br from-[#08121E] via-[#0F2744] to-[#0D9488] p-6 text-white shadow-lg sm:p-7">
+      <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0F2744] p-6 text-white shadow-sm sm:p-7">
         <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-[#2DD4BF]/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-16 left-20 h-48 w-48 rounded-full bg-[#D97706]/15 blur-3xl" />
 
         <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-teal-200 backdrop-blur">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-teal-200 backdrop-blur">
               <ShieldCheck className="h-3.5 w-3.5 text-[#2DD4BF]" />
               RBAC Dinámico · Enforcement real en D1
             </div>
@@ -304,7 +304,7 @@ export function RbacMatrixView({ notify }: Props) {
                     <Icon className="h-4.5 w-4.5" />
                   </div>
                   {r.guardrail && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                       <Lock className="h-2.5 w-2.5" />
                       {r.guardrail}
                     </span>
@@ -325,7 +325,7 @@ export function RbacMatrixView({ notify }: Props) {
                     {activeCount}
                     <span className="font-normal text-[var(--text-muted)]">/{totalPermisos}</span>
                   </span>
-                  <span className={`font-mono text-[10px] font-bold ${vis.ring}`}>{pct}%</span>
+                  <span className={`font-mono text-[11px] font-bold ${vis.ring}`}>{pct}%</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                   <div
@@ -394,7 +394,7 @@ export function RbacMatrixView({ notify }: Props) {
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-[var(--text-muted)]">
+          <p className="text-[11px] text-[var(--text-muted)]">
             <span className="font-semibold text-emerald-600">● Permitido</span> ·{' '}
             <span className="font-semibold text-slate-400">○ Denegado</span> ·{' '}
             <span className="font-semibold text-amber-600">🔒 Guardrail</span>
@@ -523,7 +523,7 @@ function FragmentGroup({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-[var(--text)]">{p.nombre}</span>
                 <span
-                  className={`rounded-full border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${risk.cls}`}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${risk.cls}`}
                 >
                   {risk.label}
                 </span>
@@ -531,7 +531,7 @@ function FragmentGroup({
               <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
                 {p.descripcion}
               </p>
-              <code className="mt-1 inline-block rounded bg-[var(--brand-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+              <code className="mt-1 inline-block rounded bg-[var(--brand-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
                 {p.codigo}
               </code>
             </td>
@@ -571,13 +571,13 @@ function FragmentGroup({
                       }`}
                     >
                       {isBusy ? (
-                        <RefreshCw className="h-3 w-3 animate-spin text-[#0D9488]" />
+                        <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent)]" />
                       ) : isLocked ? (
                         <Lock
-                          className={`h-3 w-3 ${enabled ? 'text-[#0D9488]' : 'text-slate-400'}`}
+                          className={`h-3 w-3 ${enabled ? 'text-[var(--accent)]' : 'text-slate-400'}`}
                         />
                       ) : enabled ? (
-                        <Check className="h-3.5 w-3.5 text-[#0D9488]" />
+                        <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
                       ) : null}
                     </span>
                   </button>

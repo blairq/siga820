@@ -268,17 +268,15 @@ export function OrganigramaView({ notify }: Props) {
     const meta = CATEGORIA_META[cargo.categoria] ?? CATEGORIA_META.COORDINACION;
     return (
       <div key={cargo.id} className={depth > 0 ? 'ml-4 border-l-2 border-[var(--border)] pl-4 sm:ml-7 sm:pl-5' : ''}>
-        <div
-          className={`siga-card mb-3 border-l-4 p-4 transition hover:shadow-sm ${meta.border}`}
-        >
+        <div className="siga-card mb-3 p-4 transition hover:shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${meta.badge}`}>
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.badge}`}>
                   {meta.label}
                 </span>
                 {cargo.planNombre && (
-                  <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                  <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
                     {cargo.planNombre}
                   </span>
                 )}
@@ -289,7 +287,7 @@ export function OrganigramaView({ notify }: Props) {
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                 {cargo.titularNombre ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
-                    <UserCheck className="h-3.5 w-3.5 text-[#0D9488]" />
+                    <UserCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
                     {cargo.titularNombre}
                   </span>
                 ) : (
@@ -368,7 +366,7 @@ export function OrganigramaView({ notify }: Props) {
             <Network className="h-5 w-5" />
           </div>
           <div>
-            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--accent)]">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
               {data?.normativa || 'ROM Res. ST N° 138/14 (Chubut)'}
             </p>
             <h2 className="font-display text-xl font-bold text-[var(--text)]">
@@ -465,13 +463,13 @@ export function OrganigramaView({ notify }: Props) {
                       <td className="px-4 py-3 font-semibold">
                         {c.nombreCargo}
                         {c.planNombre && (
-                          <span className="ml-2 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                          <span className="ml-2 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--accent)]">
                             {c.planNombre}
                           </span>
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${meta.badge}`}>
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${meta.badge}`}>
                           {meta.label}
                         </span>
                       </td>

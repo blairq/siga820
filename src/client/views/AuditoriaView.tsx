@@ -163,7 +163,7 @@ export function AuditoriaView({ notify }: Props) {
             <Eye className="h-5 w-5" />
           </div>
           <div>
-            <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
               Supervisión Ministerial · Solo Lectura
             </p>
             <h2 className="font-display text-xl font-bold text-[var(--text)]">
@@ -268,7 +268,7 @@ export function AuditoriaView({ notify }: Props) {
                             {first.createdAt?.slice(0, 19).replace('T', ' ')}
                           </td>
                           <td className="py-2.5 pr-3">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-500/15 px-2.5 py-0.5 font-mono text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">
                               {isOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                               {item.accion} ({item.rows.length} lotes agrupados)
                             </span>
@@ -291,19 +291,19 @@ export function AuditoriaView({ notify }: Props) {
                               onClick={() => setInspectRow(r)}
                               className="cursor-pointer border-b border-[var(--border)]/40 bg-[var(--bg)]/40 hover:bg-[var(--bg-subtle)]/60"
                             >
-                              <td className="py-2 pl-4 pr-3 font-mono text-[10px] text-[var(--text-muted)] whitespace-nowrap">
+                              <td className="py-2 pl-4 pr-3 font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
                                 #{r.id} · {r.createdAt?.slice(11, 19)}
                               </td>
-                              <td className="py-2 pr-3 font-mono text-[10px] text-[var(--text-muted)]">
+                              <td className="py-2 pr-3 font-mono text-[11px] text-[var(--text-muted)]">
                                 {r.accion}
                               </td>
-                              <td className="py-2 pr-3 font-mono text-[10px] text-[var(--text-muted)]">
+                              <td className="py-2 pr-3 font-mono text-[11px] text-[var(--text-muted)]">
                                 {r.usuarioEmail || '—'}
                               </td>
-                              <td className="py-2 pr-3 font-mono text-[10px]">
+                              <td className="py-2 pr-3 font-mono text-[11px]">
                                 {r.entidad}#{r.entidadId}
                               </td>
-                              <td className="py-2 font-mono text-[10px] text-[var(--accent)] underline">
+                              <td className="py-2 font-mono text-[11px] text-[var(--accent)] underline">
                                 Ver JSON completo
                               </td>
                             </tr>
@@ -325,18 +325,18 @@ export function AuditoriaView({ notify }: Props) {
                       </td>
                       <td className="py-2.5 pr-3">
                         <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${badgeClassForAction(r.accion)}`}
+                          className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${badgeClassForAction(r.accion)}`}
                         >
                           {r.accion}
                         </span>
                       </td>
                       <td className="py-2.5 pr-3">
                         <p className="font-semibold">{r.usuarioNombre || 'Sistema'}</p>
-                        <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                        <p className="font-mono text-[11px] text-[var(--text-muted)]">
                           {r.usuarioEmail || '—'}
                         </p>
                         {isMcp && (
-                          <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-violet-700 dark:text-violet-300">
+                          <span className="mt-0.5 inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-violet-700 dark:text-violet-300">
                             <Bot className="h-2.5 w-2.5" /> {r.ipOOrigen}
                           </span>
                         )}
@@ -346,11 +346,11 @@ export function AuditoriaView({ notify }: Props) {
                         {r.entidadId ? `#${r.entidadId}` : ''}
                       </td>
                       <td className="py-2.5 max-w-xs">
-                        <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                        <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                           {r.detalle ? JSON.stringify(r.detalle) : '—'}
                         </p>
                         {Boolean(r.detalle) && (
-                          <span className="text-[10px] font-semibold text-[var(--accent)]">
+                          <span className="text-[11px] font-semibold text-[var(--accent)]">
                             Ver detalle completo →
                           </span>
                         )}
@@ -377,7 +377,7 @@ export function AuditoriaView({ notify }: Props) {
             <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
               <div>
                 <span
-                  className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${badgeClassForAction(inspectRow.accion)}`}
+                  className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${badgeClassForAction(inspectRow.accion)}`}
                 >
                   {inspectRow.accion}
                 </span>
@@ -396,15 +396,15 @@ export function AuditoriaView({ notify }: Props) {
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
               <div>
-                <p className="text-[10px] uppercase text-[var(--text-muted)]">Fecha UTC</p>
+                <p className="text-[11px] uppercase text-[var(--text-muted)]">Fecha UTC</p>
                 <p className="font-mono font-semibold">{inspectRow.createdAt}</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase text-[var(--text-muted)]">IP / Origen</p>
+                <p className="text-[11px] uppercase text-[var(--text-muted)]">IP / Origen</p>
                 <p className="font-mono font-semibold">{inspectRow.ipOOrigen || 'web'}</p>
               </div>
               <div className="col-span-2">
-                <p className="text-[10px] uppercase text-[var(--text-muted)]">Actor</p>
+                <p className="text-[11px] uppercase text-[var(--text-muted)]">Actor</p>
                 <p className="font-semibold">
                   {inspectRow.usuarioNombre || 'Sistema'} ({inspectRow.usuarioEmail || '—'}) ·{' '}
                   {inspectRow.usuarioRol || '—'}
@@ -412,7 +412,7 @@ export function AuditoriaView({ notify }: Props) {
               </div>
             </div>
             <div className="mt-4">
-              <p className="mb-1 text-[10px] font-bold uppercase text-[var(--text-muted)]">
+              <p className="mb-1 text-[11px] font-bold uppercase text-[var(--text-muted)]">
                 Payload de auditoría (JSON)
               </p>
               <pre className="max-h-72 overflow-auto rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-3 font-mono text-[11px] leading-relaxed">

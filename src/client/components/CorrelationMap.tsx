@@ -157,7 +157,7 @@ export function CorrelationMap({ materias, planNombre, onSelectMateria }: Props)
               <span className="font-display text-sm font-bold text-[var(--text)]">
                 {year}° Año
               </span>
-              <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-muted)]">
+              <span className="rounded-full bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-muted)]">
                 {byYear[year].filter((m) => m.estado === 'APROBADA').length} / {byYear[year].length}
               </span>
             </div>
@@ -216,12 +216,12 @@ export function CorrelationMap({ materias, planNombre, onSelectMateria }: Props)
                     }}
                     className={`flex w-full items-start gap-2.5 rounded-xl border p-2.5 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${style}`}
                   >
-                    <span className="mt-0.5 font-mono text-[10px] font-bold text-[var(--text-muted)]">
+                    <span className="mt-0.5 font-mono text-[11px] font-bold text-[var(--text-muted)]">
                       {String(m.numero).padStart(2, '0')}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold leading-snug">{m.nombre}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                         <span className="rounded bg-[var(--brand-soft)] px-1.5 py-0.5 font-mono">
                           {m.regimen}
                         </span>
@@ -298,7 +298,7 @@ export function CorrelationMap({ materias, planNombre, onSelectMateria }: Props)
                   <CheckCircle2 className="h-4 w-4" /> Habilitada para mesa de final
                 </p>
               ) : (
-                <ul className="mt-1.5 space-y-1 text-xs text-amber-700 dark:text-amber-300">
+                <ul className="mt-1.5 space-y-1 text-xs text-amber-800 dark:text-amber-300">
                   {selected.final.faltantes.map((f, i) => (
                     <li key={i} className="flex items-start gap-1.5">
                       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

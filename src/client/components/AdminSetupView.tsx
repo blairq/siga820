@@ -318,7 +318,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
       <div className="siga-card space-y-4 p-6">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
               Paso 1
             </span>
             <h3 className="mt-1.5 font-display text-lg font-bold">
@@ -482,7 +482,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
                     ].map((uri) => (
                       <div
                         key={uri}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[10px]"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px]"
                       >
                         <span className="truncate">{uri}</span>
                         <button
@@ -491,7 +491,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
                             navigator.clipboard?.writeText(uri);
                             notify('URI copiada al portapapeles.', 'success');
                           }}
-                          className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-sans text-[10px] font-bold text-[var(--accent)] hover:opacity-80"
+                          className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--accent-soft)] px-2 py-0.5 font-sans text-[11px] font-bold text-[var(--accent)] hover:opacity-80"
                         >
                           <Copy className="h-3 w-3" /> Copiar
                         </button>
@@ -559,7 +559,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
       {/* PASO 2: GENERAR DB Y ESTRUCTURA DE DIRECTORIOS */}
       <div className="siga-card space-y-4 p-6">
         <div>
-          <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--accent)]">
+          <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase text-[var(--accent)]">
             Paso 2
           </span>
           <h3 className="mt-1.5 font-display text-lg font-bold">
@@ -574,7 +574,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
           {gd.requiredDirs.map((dir) => (
             <span
               key={dir}
-              className="rounded-md bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--text-muted)]"
+              className="rounded-md bg-[var(--bg-subtle)] px-2 py-1 font-mono text-[11px] font-semibold text-[var(--text-muted)]"
             >
               /{dir}
             </span>
@@ -655,15 +655,15 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
           ) : (
             logs.map((entry, idx) => (
               <div key={`${entry.ts}-${idx}`} className="flex flex-wrap items-start gap-2 px-4 py-2">
-                <span className="text-[10px] text-[var(--text-muted)]">
+                <span className="text-[11px] text-[var(--text-muted)]">
                   {entry.ts.replace('T', ' ').slice(0, 19)}
                 </span>
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                  className={`rounded px-1.5 py-0.5 text-[11px] font-bold uppercase ${
                     entry.level === 'error'
                       ? 'bg-rose-500/15 text-rose-600'
                       : entry.level === 'warn'
-                        ? 'bg-amber-500/15 text-amber-700'
+                        ? 'bg-amber-500/15 text-amber-800'
                         : 'bg-sky-500/15 text-sky-700'
                   }`}
                 >
@@ -671,7 +671,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
                 </span>
                 <span className="font-bold text-[var(--text)]">{entry.event}</span>
                 {entry.details && (
-                  <span className="break-all text-[10px] text-[var(--text-muted)]">
+                  <span className="break-all text-[11px] text-[var(--text-muted)]">
                     {JSON.stringify(entry.details)}
                   </span>
                 )}
