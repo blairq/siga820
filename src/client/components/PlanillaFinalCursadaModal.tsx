@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Printer, X } from 'lucide-react';
-import { CalificacionHistorial, formatAula, formatDateAR, formatDni } from '../lib/api';
+import { Edit3, Printer, Save, X } from 'lucide-react';
+import { apiFetch, CalificacionHistorial, formatDni } from '../lib/api';
+
+export interface ParcialesRow {
+  parcial1: string | null;
+  recup1: string | null;
+  parcial2: string | null;
+  recup2: string | null;
+  notaFinal: string | null;
+  condicionFinal: string | null;
+  observaciones: string | null;
+}
 
 export interface PlanillaCatedraInfo {
   id: number;
@@ -15,6 +25,9 @@ export interface PlanillaCatedraInfo {
   comision: string;
   horario: string | null;
   aula: string | null;
+  libroCursada?: string | null;
+  folioCursada?: string | null;
+  fechaCierreCursada?: string | null;
   parejaPedagogica: boolean;
   docentes?: Array<{ nombreCompleto: string; rolEnCatedra: string }>;
 }
@@ -29,6 +42,7 @@ export interface PlanillaAlumnoInfo {
   notaFinal: number | null;
   inscriptoCatedra?: boolean;
   cohorte?: number;
+  parciales?: ParcialesRow;
   historial: CalificacionHistorial[];
 }
 
@@ -36,69 +50,64 @@ interface Props {
   catedra: PlanillaCatedraInfo;
   alumnos: PlanillaAlumnoInfo[];
   docenteTitularLabel: string;
+  docenteDni?: string | null;
+  onSaved?: () => void;
+  notify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
   onClose: () => void;
 }
 
-const NOTA_EN_LETRAS: Record<number, string> = {
-  1: 'Uno',
-  2: 'Dos',
-  3: 'Tres',
-  4: 'Cuatro',
-  5: 'Cinco',
-  6: 'Seis',
-  7: 'Siete',
-  8: 'Ocho',
-  9: 'Nueve',
-  10: 'Diez',
-};
+const NOTA_OPCIONES = ['', 'Aus.', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
 
-function formatNotaConLetras(nota: number | null, ausente: boolean): string {
-  if (ausente) return 'Ausente';
-  if (nota === null || nota === undefined || Number.isNaN(nota)) return '—';
-  const rounded = Math.round(nota);
-  const letras = NOTA_EN_LETRAS[rounded];
-  const numTxt = Number.isInteger(nota) ? String(nota) : nota.toFixed(1).replace('.', ',');
-  return letras ? `${numTxt} (${letras})` : numTxt;
-}
-
-function getUltimaCursada(a: PlanillaAlumnoInfo): {
-  condicion: string;
-  nota: number | null;
-  ausente: boolean;
-  fecha: string | null;
-  observaciones: string | null;
-  tieneNota: boolean;
-} {
-  const cursada = a.historial.find((h) => h.instancia === 'CURSADA') ?? a.historial[0];
-  if (!cursada) {
-    return {
-      condicion: a.estado && a.estado !== 'PENDIENTE' ? a.estado : 'Sin calificar',
-      nota: a.notaFinal,
-      ausente: false,
-      fecha: null,
-      observaciones: null,
-      tieneNota: a.notaFinal !== null,
-    };
-  }
-  return {
-    condicion: cursada.condicion,
-    nota: cursada.nota,
-    ausente: Boolean(cursada.ausente),
-    fecha: cursada.fecha,
-    observaciones: cursada.observaciones ?? null,
-    tieneNota: true,
-  };
+function splitFecha(iso: string): [string, string, string] {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return ['', '', ''];
+  return [m[3], m[2], m[1]];
 }
 
 export function PlanillaFinalCursadaModal({
   catedra,
   alumnos,
   docenteTitularLabel,
+  docenteDni,
+  onSaved,
+  notify,
   onClose,
 }: Props) {
-  const [soloConCalificacion, setSoloConCalificacion] = useState(false);
+  const [soloConDatos, setSoloConDatos] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Al abrir el modal, marcar body para que @media print oculte #root y solo imprima esta planilla A4
+  const [libro, setLibro] = useState(catedra.libroCursada ?? '');
+  const [folio, setFolio] = useState(catedra.folioCursada ?? '');
+  const [fechaCierre, setFechaCierre] = useState(
+    catedra.fechaCierreCursada ?? new Date().toISOString().slice(0, 10),
+  );
+
+  // Estado editable local por estudianteId
+  const [drafts, setDrafts] = useState<Record<number, ParcialesRow>>(() => {
+    const map: Record<number, ParcialesRow> = {};
+    for (const a of alumnos) {
+      const cursada = a.historial.find((h) => h.instancia === 'CURSADA') ?? a.historial[0];
+      const fallbackNota = cursada?.ausente
+        ? 'Aus.'
+        : cursada?.nota !== undefined && cursada?.nota !== null
+          ? String(cursada.nota)
+          : a.notaFinal !== null
+            ? String(a.notaFinal)
+            : '';
+      map[a.estudianteId] = {
+        parcial1: a.parciales?.parcial1 ?? '',
+        recup1: a.parciales?.recup1 ?? '',
+        parcial2: a.parciales?.parcial2 ?? '',
+        recup2: a.parciales?.recup2 ?? '',
+        notaFinal: a.parciales?.notaFinal ?? fallbackNota,
+        condicionFinal: a.parciales?.condicionFinal ?? cursada?.condicion ?? '',
+        observaciones: a.parciales?.observaciones ?? cursada?.observaciones ?? '',
+      };
+    }
+    return map;
+  });
+
   useEffect(() => {
     document.body.classList.add('siga-printing-modal');
     return () => {
@@ -106,54 +115,99 @@ export function PlanillaFinalCursadaModal({
     };
   }, []);
 
+  const updateCell = (estId: number, field: keyof ParcialesRow, val: string) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [estId]: {
+        ...(prev[estId] ?? {
+          parcial1: '',
+          recup1: '',
+          parcial2: '',
+          recup2: '',
+          notaFinal: '',
+          condicionFinal: '',
+          observaciones: '',
+        }),
+        [field]: val,
+      },
+    }));
+  };
+
   const rows = useMemo(() => {
-    const mapped = alumnos
-      .map((a) => ({ alumno: a, def: getUltimaCursada(a) }))
-      .sort((x, y) => x.alumno.nombreCompleto.localeCompare(y.alumno.nombreCompleto, 'es'));
-    if (soloConCalificacion) {
-      return mapped.filter((r) => r.def.tieneNota);
-    }
-    return mapped;
-  }, [alumnos, soloConCalificacion]);
+    const sorted = [...alumnos].sort((a, b) =>
+      a.nombreCompleto.localeCompare(b.nombreCompleto, 'es'),
+    );
+    if (!soloConDatos) return sorted;
+    return sorted.filter((a) => {
+      const d = drafts[a.estudianteId];
+      return Boolean(
+        d &&
+          (d.parcial1 || d.recup1 || d.parcial2 || d.recup2 || d.notaFinal || d.condicionFinal),
+      );
+    });
+  }, [alumnos, drafts, soloConDatos]);
 
   const resumen = useMemo(() => {
-    let promocionados = 0;
-    let regulares = 0;
+    let aprobados = 0;
     let desaprobados = 0;
-    let sinCalificar = 0;
-    for (const r of rows) {
-      const c = r.def.condicion.toLowerCase();
-      if (c.includes('promocion') || c.includes('equivalencia') || c === 'final') {
-        promocionados++;
-      } else if (c.includes('cursada') || c.includes('regular')) {
-        regulares++;
-      } else if (c.includes('desaprob') || c.includes('libre') || c.includes('ausente')) {
-        desaprobados++;
+    let ausentes = 0;
+    let sinNota = 0;
+    for (const a of rows) {
+      const nf = (drafts[a.estudianteId]?.notaFinal ?? '').trim();
+      if (!nf) {
+        sinNota++;
+      } else if (nf.toLowerCase().startsWith('aus')) {
+        ausentes++;
       } else {
-        sinCalificar++;
+        const num = Number(nf.replace(',', '.'));
+        if (!Number.isNaN(num) && num >= 4) aprobados++;
+        else desaprobados++;
       }
     }
-    return { total: rows.length, promocionados, regulares, desaprobados, sinCalificar };
-  }, [rows]);
+    return { total: rows.length, aprobados, desaprobados, ausentes, sinNota };
+  }, [rows, drafts]);
 
-  const docentesTexto =
-    catedra.docentes && catedra.docentes.length > 0
-      ? catedra.docentes.map((d) => `${d.nombreCompleto} (${d.rolEnCatedra})`).join(' · ')
-      : docenteTitularLabel;
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const items = Object.entries(drafts).map(([idStr, d]) => ({
+        estudianteId: Number(idStr),
+        parcial1: d.parcial1 || null,
+        recup1: d.recup1 || null,
+        parcial2: d.parcial2 || null,
+        recup2: d.recup2 || null,
+        notaFinal: d.notaFinal || null,
+        condicionFinal: d.condicionFinal || null,
+        observaciones: d.observaciones || null,
+      }));
+      await apiFetch(`/api/docente/catedras/${catedra.id}/parciales`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          libroCursada: libro.trim() || null,
+          folioCursada: folio.trim() || null,
+          fechaCierreCursada: fechaCierre.trim() || null,
+          items,
+        }),
+      });
+      setEditMode(false);
+      notify?.('Planilla de finalización de cursada guardada.', 'success');
+      onSaved?.();
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : 'Error guardando planilla', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const fechaEmision = new Date().toLocaleDateString('es-AR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  const [dd, mm, yyyy] = splitFecha(fechaCierre);
 
   return createPortal(
     <div className="fixed inset-0 z-[140] flex flex-col bg-black/65 p-2 sm:p-4 print:static print:block print:bg-white print:p-0">
-      {/* Barra superior de acciones (oculta al imprimir) */}
-      <div className="no-print mx-auto mb-3 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#0F2744] px-4 py-3 text-white shadow-xl">
+      {/* Barra superior (oculta al imprimir) */}
+      <div className="no-print mx-auto mb-3 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/15 bg-[#0F2744] px-4 py-3 text-white shadow-xl">
         <div>
           <p className="font-display text-sm font-bold">
-            Vista previa · Planilla Final de Cursada (A4)
+            Planilla Oficial · Finalización de Cursada (ISET N° 820)
           </p>
           <p className="text-[11px] text-teal-100/85">
             {catedra.materiaNumero}. {catedra.materiaNombre} · Com. {catedra.comision} · Ciclo{' '}
@@ -164,18 +218,44 @@ export function PlanillaFinalCursadaModal({
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold">
             <input
               type="checkbox"
-              checked={soloConCalificacion}
-              onChange={(e) => setSoloConCalificacion(e.target.checked)}
+              checked={soloConDatos}
+              onChange={(e) => setSoloConDatos(e.target.checked)}
               className="h-3.5 w-3.5 accent-[#0D9488]"
             />
-            Solo con nota cargada
+            Solo con notas
           </label>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => setEditMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
+              editMode
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-white/15 text-white hover:bg-white/25'
+            }`}
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            {editMode ? 'Editando parciales' : 'Editar parciales / Libro'}
+          </button>
+          {editMode && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'Guardando...' : 'Guardar'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (editMode) setEditMode(false);
+              setTimeout(() => window.print(), 60);
+            }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#0D9488] px-4 py-2 text-xs font-bold text-white shadow hover:bg-[#0F766E]"
           >
-            <Printer className="h-4 w-4" /> Imprimir / Guardar PDF
+            <Printer className="h-4 w-4" /> Imprimir / PDF
           </button>
           <button
             type="button"
@@ -188,130 +268,221 @@ export function PlanillaFinalCursadaModal({
         </div>
       </div>
 
-      {/* Hoja A4 Oficial Imprimible */}
-      <div className="mx-auto min-h-0 w-full max-w-4xl flex-1 overflow-y-auto rounded-2xl bg-white p-6 text-slate-900 shadow-2xl sm:p-10 print:max-w-none print:overflow-visible print:rounded-none print:p-0 print:shadow-none">
+      {/* Hoja Oficial A4 */}
+      <div className="mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-y-auto rounded-2xl bg-white p-6 text-slate-900 shadow-2xl sm:p-10 print:max-w-none print:overflow-visible print:rounded-none print:p-0 print:shadow-none">
         <div className="print-only-area space-y-5">
-          {/* Membrete institucional */}
+          {/* Membrete institucional oficial (estilo limpio y moderno) */}
           <div className="flex items-center justify-between gap-4 border-b-2 border-[#0F2744] pb-3.5">
-            <div className="flex items-center gap-3.5">
-              <img
-                src="/assets/iset820-emblem.jpg"
-                alt="ISET N° 820"
-                className="h-14 w-14 rounded-lg border border-slate-300 object-cover"
-              />
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-600">
-                  Ministerio de Educación de la Provincia del Chubut
-                </p>
-                <h1 className="font-display text-lg font-extrabold leading-tight text-[#0F2744]">
-                  Instituto Superior de Educación Tecnológica N° 820
-                </h1>
-                <p className="text-xs text-slate-600">Trelew · Provincia del Chubut · Patagonia Argentina</p>
+            <img
+              src="/assets/iset820-emblem.jpg"
+              alt="ISET N° 820"
+              className="h-16 w-16 shrink-0 rounded-xl border border-slate-200 object-cover"
+            />
+            <div className="text-center">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-[#0D9488]">
+                Provincia del Chubut · Ministerio de Educación
+              </p>
+              <h1 className="font-display text-xl font-extrabold tracking-tight text-[#0F2744]">
+                I.S.E.T. N° 820
+              </h1>
+              <p className="text-xs font-semibold text-slate-700">
+                Instituto Superior de Educación Tecnológica · Trelew
+              </p>
+            </div>
+            <div className="w-40 shrink-0 rounded-xl border-2 border-[#0F2744] bg-slate-50/70 p-2 text-[11px]">
+              <div className="flex items-center justify-between border-b border-slate-300 pb-1">
+                <span className="font-bold text-slate-600">Ciclo:</span>
+                <span className="font-mono font-extrabold text-[#0F2744]">{catedra.cicloLectivo}</span>
+              </div>
+              <div className="mt-1 flex items-center justify-between border-b border-slate-300 pb-1">
+                <span className="font-bold text-slate-600">Libro:</span>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={libro}
+                    onChange={(e) => setLibro(e.target.value)}
+                    placeholder="—"
+                    className="w-16 rounded border border-slate-300 bg-white px-1 text-right font-mono text-[11px]"
+                  />
+                ) : (
+                  <span className="font-mono font-bold text-slate-900">{libro || '______'}</span>
+                )}
+              </div>
+              <div className="mt-1 flex items-center justify-between">
+                <span className="font-bold text-slate-600">Folio:</span>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={folio}
+                    onChange={(e) => setFolio(e.target.value)}
+                    placeholder="—"
+                    className="w-16 rounded border border-slate-300 bg-white px-1 text-right font-mono text-[11px]"
+                  />
+                ) : (
+                  <span className="font-mono font-bold text-slate-900">{folio || '______'}</span>
+                )}
               </div>
             </div>
+          </div>
+
+          {/* Bloque Carrera, Espacio Curricular, Docente, DNI y Fecha [DD|MM|AAAA] */}
+          <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-slate-300 bg-slate-50/60 p-3.5 text-xs">
+            <div className="space-y-1">
+              <p className="font-display text-sm font-extrabold uppercase tracking-wide text-[#0F2744]">
+                {catedra.planNombre}
+              </p>
+              <p>
+                <span className="font-bold text-slate-600">Espacio Curricular: </span>
+                <span className="font-semibold text-slate-900">
+                  {catedra.materiaNumero}. {catedra.materiaNombre} ({catedra.anio}° Año · Com.{' '}
+                  {catedra.comision})
+                </span>
+              </p>
+              <p>
+                <span className="font-bold text-slate-600">Profesor/a: </span>
+                <span className="font-semibold text-slate-900">{docenteTitularLabel}</span>
+              </p>
+              <p>
+                <span className="font-bold text-slate-600">N° de D.N.I.: </span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {docenteDni ? formatDni(docenteDni) : '________________'}
+                </span>
+              </p>
+            </div>
+
             <div className="text-right">
-              <span className="inline-block rounded border border-[#0F2744] px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-[#0F2744]">
-                Ciclo {catedra.cicloLectivo}
-              </span>
-              <p className="mt-1 font-mono text-[10px] text-slate-500">Emisión: {fechaEmision}</p>
+              <p className="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Fecha
+              </p>
+              {editMode ? (
+                <input
+                  type="date"
+                  value={fechaCierre}
+                  onChange={(e) => setFechaCierre(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs"
+                />
+              ) : (
+                <div className="inline-grid grid-cols-3 divide-x divide-slate-400 rounded-lg border border-slate-400 bg-white font-mono text-xs font-bold text-[#0F2744]">
+                  <span className="px-2.5 py-1">{dd || '  '}</span>
+                  <span className="px-2.5 py-1">{mm || '  '}</span>
+                  <span className="px-2.5 py-1">{yyyy || '    '}</span>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Título del acta/planilla */}
+          {/* Título central */}
           <div className="text-center">
-            <h2 className="font-display text-base font-extrabold uppercase tracking-wide text-[#0F2744]">
-              Planilla Final de Cursada — Calificaciones Definitivas
+            <h2 className="font-display text-lg font-extrabold uppercase tracking-[0.12em] text-[#0F2744]">
+              FINALIZACIÓN DE CURSADA
             </h2>
-            <p className="text-[11px] text-slate-600">
-              Régimen Académico Marco (RAM) · Res. MECH N° 640/14 · Documento Oficial de Cátedra
-            </p>
           </div>
 
-          {/* Datos de la cátedra */}
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg border border-slate-300 bg-slate-50/70 p-3 text-xs sm:grid-cols-3">
-            <div className="col-span-2 sm:col-span-2">
-              <span className="font-bold text-slate-600">Carrera / Plan DCI: </span>
-              <span className="font-semibold text-slate-900">
-                {catedra.planNombre} ({catedra.planCodigo})
-              </span>
-            </div>
-            <div>
-              <span className="font-bold text-slate-600">Año / Régimen: </span>
-              <span className="font-semibold text-slate-900">
-                {catedra.anio}° Año · {catedra.regimen}
-              </span>
-            </div>
-            <div className="col-span-2 sm:col-span-2">
-              <span className="font-bold text-slate-600">Unidad Curricular: </span>
-              <span className="font-semibold text-slate-900">
-                {catedra.materiaNumero}. {catedra.materiaNombre}
-              </span>
-            </div>
-            <div>
-              <span className="font-bold text-slate-600">Comisión / Aula: </span>
-              <span className="font-semibold text-slate-900">
-                Com. {catedra.comision}
-                {catedra.aula ? ` · ${formatAula(catedra.aula)}` : ''}
-              </span>
-            </div>
-            <div className="col-span-2 sm:col-span-3">
-              <span className="font-bold text-slate-600">Docente(s) responsable(s): </span>
-              <span className="font-semibold text-slate-900">{docentesTexto}</span>
-            </div>
-          </div>
-
-          {/* Tabla formal de estudiantes y notas */}
+          {/* Tabla oficial con Parciales, Recuperatorios y Nota Final */}
           <table className="w-full border-collapse border border-slate-400 text-left text-[11px]">
             <thead>
               <tr className="bg-[#0F2744] text-white">
-                <th className="w-8 border border-slate-400 px-2 py-1.5 text-center font-bold">N°</th>
-                <th className="border border-slate-400 px-2 py-1.5 font-bold">Apellido y Nombre</th>
-                <th className="w-24 border border-slate-400 px-2 py-1.5 font-bold">DNI</th>
-                <th className="w-28 border border-slate-400 px-2 py-1.5 font-bold">Condición RAM</th>
-                <th className="w-28 border border-slate-400 px-2 py-1.5 font-bold">Nota (N° y Letras)</th>
-                <th className="w-20 border border-slate-400 px-2 py-1.5 font-bold">Fecha</th>
-                <th className="border border-slate-400 px-2 py-1.5 font-bold">Observaciones</th>
+                <th className="w-8 border border-slate-400 px-1.5 py-2 text-center font-bold">N°</th>
+                <th className="w-24 border border-slate-400 px-2 py-2 font-bold">N° de D.N.I.</th>
+                <th className="border border-slate-400 px-2 py-2 font-bold">Alumno</th>
+                <th className="w-16 border border-slate-400 px-1.5 py-2 text-center font-bold">
+                  1er. Parcial
+                </th>
+                <th className="w-16 border border-slate-400 px-1.5 py-2 text-center font-bold">
+                  Recup.
+                </th>
+                <th className="w-16 border border-slate-400 px-1.5 py-2 text-center font-bold">
+                  2do. Parcial
+                </th>
+                <th className="w-16 border border-slate-400 px-1.5 py-2 text-center font-bold">
+                  Recup.
+                </th>
+                <th className="w-20 border border-slate-400 bg-[#0D9488] px-1.5 py-2 text-center font-extrabold">
+                  NOTA FINAL
+                </th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={8}
                     className="border border-slate-400 px-3 py-6 text-center text-xs text-slate-500"
                   >
-                    No hay estudiantes para mostrar con el filtro seleccionado.
+                    No hay estudiantes para mostrar con el filtro actual.
                   </td>
                 </tr>
               ) : (
-                rows.map(({ alumno, def }, idx) => (
-                  <tr
-                    key={alumno.estudianteId}
-                    className={idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}
-                  >
-                    <td className="border border-slate-400 px-2 py-1.5 text-center font-mono">
-                      {idx + 1}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 font-semibold text-slate-900">
-                      {alumno.nombreCompleto}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 font-mono">
-                      {formatDni(alumno.dni)}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 font-semibold">
-                      {def.condicion}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 font-mono font-bold">
-                      {formatNotaConLetras(def.nota, def.ausente)}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 font-mono">
-                      {def.fecha ? formatDateAR(def.fecha) : '—'}
-                    </td>
-                    <td className="border border-slate-400 px-2 py-1.5 text-slate-700">
-                      {def.observaciones || ''}
-                    </td>
-                  </tr>
-                ))
+                rows.map((a, idx) => {
+                  const d = drafts[a.estudianteId] ?? {
+                    parcial1: '',
+                    recup1: '',
+                    parcial2: '',
+                    recup2: '',
+                    notaFinal: '',
+                    condicionFinal: '',
+                    observaciones: '',
+                  };
+                  const renderCell = (field: 'parcial1' | 'recup1' | 'parcial2' | 'recup2' | 'notaFinal', bold = false) => {
+                    const val = d[field] ?? '';
+                    if (editMode) {
+                      return (
+                        <select
+                          value={val}
+                          onChange={(e) => updateCell(a.estudianteId, field, e.target.value)}
+                          className="w-full rounded border border-slate-300 bg-white px-1 py-0.5 text-center font-mono text-[11px] font-bold"
+                        >
+                          {NOTA_OPCIONES.map((op) => (
+                            <option key={op} value={op}>
+                              {op || '—'}
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    }
+                    return (
+                      <span
+                        className={`font-mono ${bold ? 'font-extrabold text-[#0F2744]' : 'font-semibold'} ${
+                          val === 'Aus.' ? 'text-slate-500' : ''
+                        }`}
+                      >
+                        {val || ''}
+                      </span>
+                    );
+                  };
+
+                  return (
+                    <tr
+                      key={a.estudianteId}
+                      className={idx % 2 === 1 ? 'bg-slate-50/90' : 'bg-white'}
+                    >
+                      <td className="border border-slate-400 px-1.5 py-1.5 text-center font-mono">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-slate-400 px-2 py-1.5 font-mono">
+                        {formatDni(a.dni)}
+                      </td>
+                      <td className="border border-slate-400 px-2 py-1.5 font-semibold text-slate-900">
+                        <span className="uppercase">{a.apellido}</span>, {a.nombre}
+                      </td>
+                      <td className="border border-slate-400 px-1.5 py-1.5 text-center">
+                        {renderCell('parcial1')}
+                      </td>
+                      <td className="border border-slate-400 px-1.5 py-1.5 text-center">
+                        {renderCell('recup1')}
+                      </td>
+                      <td className="border border-slate-400 px-1.5 py-1.5 text-center">
+                        {renderCell('parcial2')}
+                      </td>
+                      <td className="border border-slate-400 px-1.5 py-1.5 text-center">
+                        {renderCell('recup2')}
+                      </td>
+                      <td className="border border-slate-400 bg-teal-50/40 px-1.5 py-1.5 text-center">
+                        {renderCell('notaFinal', true)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -319,36 +490,39 @@ export function PlanillaFinalCursadaModal({
           {/* Resumen estadístico */}
           <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-[11px] sm:grid-cols-5">
             <div>
-              <span className="text-slate-600">Total: </span>
+              <span className="text-slate-600">Total alumnos: </span>
               <strong className="font-mono text-slate-900">{resumen.total}</strong>
             </div>
             <div>
-              <span className="text-slate-600">Promocionados: </span>
-              <strong className="font-mono text-emerald-800">{resumen.promocionados}</strong>
+              <span className="text-slate-600">Aprobados (≥4): </span>
+              <strong className="font-mono text-emerald-800">{resumen.aprobados}</strong>
             </div>
             <div>
-              <span className="text-slate-600">Regulares: </span>
-              <strong className="font-mono text-sky-800">{resumen.regulares}</strong>
-            </div>
-            <div>
-              <span className="text-slate-600">Desap. / Libres: </span>
+              <span className="text-slate-600">Desaprobados (&lt;4): </span>
               <strong className="font-mono text-rose-800">{resumen.desaprobados}</strong>
             </div>
             <div>
-              <span className="text-slate-600">Sin calificar: </span>
-              <strong className="font-mono text-slate-700">{resumen.sinCalificar}</strong>
+              <span className="text-slate-600">Ausentes: </span>
+              <strong className="font-mono text-slate-700">{resumen.ausentes}</strong>
+            </div>
+            <div>
+              <span className="text-slate-600">Sin nota: </span>
+              <strong className="font-mono text-slate-600">{resumen.sinNota}</strong>
             </div>
           </div>
 
-          {/* Bloque oficial de firmas, sellos y recepción en Bedelía */}
+          {/* Bloque oficial de firmas */}
           <div className="break-inside-avoid pt-6">
             <div className="grid grid-cols-1 gap-8 pt-6 sm:grid-cols-3">
               <div className="text-center">
                 <div className="mx-auto h-12 border-b border-slate-700" />
                 <p className="mt-1.5 text-[11px] font-bold text-slate-900">
-                  Firma y Aclaración Docente
+                  Firma y Aclaración Profesor/a
                 </p>
-                <p className="text-[10px] text-slate-600">{docenteTitularLabel}</p>
+                <p className="text-[10px] text-slate-600">
+                  {docenteTitularLabel}
+                  {docenteDni ? ` · DNI ${formatDni(docenteDni)}` : ''}
+                </p>
               </div>
               <div className="text-center">
                 <div className="mx-auto h-12 border-b border-slate-700" />
@@ -364,12 +538,6 @@ export function PlanillaFinalCursadaModal({
                 </p>
                 <p className="text-[10px] text-slate-600">Sello y firma institucional</p>
               </div>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-3 text-[10px] text-slate-600">
-              <span>Trelew, Chubut — ______ de ______________________ de 20____</span>
-              <span>Recibido Bedelía · Libro: ________ · Folio: ________</span>
-              <span className="font-mono">SIGA 820 · ISET N° 820</span>
             </div>
           </div>
         </div>

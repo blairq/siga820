@@ -95,7 +95,37 @@ const ALL_TABLES = [
   'roles_catedra',
   'asistente_conversaciones',
   'asistente_mensajes',
+  'cursada_parciales',
 ] as const;
+
+async function ensureCursadaParcialesSchema(db: Env['DB']): Promise<void> {
+  for (const col of ['libro_cursada', 'folio_cursada', 'fecha_cierre_cursada']) {
+    try {
+      await db.prepare(`ALTER TABLE catedras ADD COLUMN ${col} TEXT`).run();
+    } catch {
+      // Ya existe la columna
+    }
+  }
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS cursada_parciales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        catedra_id INTEGER NOT NULL REFERENCES catedras(id) ON DELETE CASCADE,
+        estudiante_id INTEGER NOT NULL REFERENCES estudiantes(id) ON DELETE CASCADE,
+        parcial1 TEXT,
+        recup1 TEXT,
+        parcial2 TEXT,
+        recup2 TEXT,
+        nota_final TEXT,
+        condicion_final TEXT,
+        observaciones TEXT,
+        updated_by INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        UNIQUE (catedra_id, estudiante_id)
+      )`,
+    )
+    .run();
+}
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
 
@@ -1917,9 +1947,11 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     '/api/docente/catedras',
     requireRoles(['DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']),
     async (c) => {
+      await ensureCursadaParcialesSchema(c.env.DB);
       const user = c.get('user')!;
       let docentePerfil: {
         id: number;
+        dni: string | null;
         apellido: string;
         nombre: string;
         titulo_habilitante: string | null;
@@ -1950,6 +1982,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         horario: string | null;
         aula: string | null;
         classroom_code: string | null;
+        libro_cursada: string | null;
+        folio_cursada: string | null;
+        fecha_cierre_cursada: string | null;
         activa: number;
       }> = [];
 
@@ -1969,7 +2004,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
                   cat.materia_id, m.numero AS materia_numero, m.nombre AS materia_nombre,
                   m.anio, m.regimen, m.cantidad_docentes AS cantidad_docentes_plan,
                   cat.ciclo_lectivo, cat.cuatrimestre, cat.comision, cat.horario, cat.aula,
-                  cat.classroom_code, cat.activa
+                  cat.classroom_code, cat.libro_cursada, cat.folio_cursada, cat.fecha_cierre_cursada, cat.activa
            FROM catedra_docentes cd
            JOIN catedras cat ON cat.id = cd.catedra_id
            JOIN planes_estudio p ON p.id = cat.plan_id
@@ -1986,7 +2021,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
                   cat.materia_id, m.numero AS materia_numero, m.nombre AS materia_nombre,
                   m.anio, m.regimen, m.cantidad_docentes AS cantidad_docentes_plan,
                   cat.ciclo_lectivo, cat.cuatrimestre, cat.comision, cat.horario, cat.aula,
-                  cat.classroom_code, cat.activa
+                  cat.classroom_code, cat.libro_cursada, cat.folio_cursada, cat.fecha_cierre_cursada, cat.activa
            FROM catedras cat
            JOIN planes_estudio p ON p.id = cat.plan_id
            JOIN materias m ON m.id = cat.materia_id
@@ -2023,6 +2058,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         docente: docentePerfil
           ? {
               id: docentePerfil.id,
+              dni: docentePerfil.dni ?? null,
               apellido: docentePerfil.apellido,
               nombre: docentePerfil.nombre,
               tituloHabilitante: docentePerfil.titulo_habilitante,
@@ -2054,6 +2090,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             horario: cat.horario,
             aula: cat.aula,
             classroomCode: cat.classroom_code,
+            libroCursada: cat.libro_cursada ?? null,
+            folioCursada: cat.folio_cursada ?? null,
+            fechaCierreCursada: cat.fecha_cierre_cursada ?? null,
             activa: cat.activa === 1,
             parejaPedagogica: equipo.length > 1 || cat.cantidad_docentes_plan > 1,
             docentes: equipo.map((d) => ({
@@ -2074,6 +2113,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     '/api/docente/catedras/:id/alumnos',
     requireRoles(['DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']),
     async (c) => {
+      await ensureCursadaParcialesSchema(c.env.DB);
       const user = c.get('user')!;
       const catedraId = Number(c.req.param('id'));
       if (!Number.isInteger(catedraId) || catedraId <= 0) {
@@ -2142,15 +2182,57 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           es_excepcion: number | null;
         }>();
 
-      const calRes = await c.env.DB.prepare(
-        `SELECT c.*, m.numero AS materia_numero, m.nombre AS materia_nombre
-         FROM calificaciones c
-         JOIN materias m ON m.id = c.materia_id
-         WHERE c.plan_id = ? AND c.materia_id = ?
-         ORDER BY COALESCE(c.fecha, '') ASC, c.id ASC`,
-      )
-        .bind(catedra.plan_id, catedra.materia_id)
-        .all<DbCalificacionJoinRow>();
+      const [calRes, parcRes] = await Promise.all([
+        c.env.DB.prepare(
+          `SELECT c.*, m.numero AS materia_numero, m.nombre AS materia_nombre
+           FROM calificaciones c
+           JOIN materias m ON m.id = c.materia_id
+           WHERE c.plan_id = ? AND c.materia_id = ?
+           ORDER BY COALESCE(c.fecha, '') ASC, c.id ASC`,
+        )
+          .bind(catedra.plan_id, catedra.materia_id)
+          .all<DbCalificacionJoinRow>(),
+        c.env.DB.prepare(
+          `SELECT estudiante_id, parcial1, recup1, parcial2, recup2, nota_final, condicion_final, observaciones
+           FROM cursada_parciales
+           WHERE catedra_id = ?`,
+        )
+          .bind(catedraId)
+          .all<{
+            estudiante_id: number;
+            parcial1: string | null;
+            recup1: string | null;
+            parcial2: string | null;
+            recup2: string | null;
+            nota_final: string | null;
+            condicion_final: string | null;
+            observaciones: string | null;
+          }>(),
+      ]);
+
+      const parcByEst = new Map<
+        number,
+        {
+          parcial1: string | null;
+          recup1: string | null;
+          parcial2: string | null;
+          recup2: string | null;
+          notaFinal: string | null;
+          condicionFinal: string | null;
+          observaciones: string | null;
+        }
+      >();
+      for (const p of parcRes.results ?? []) {
+        parcByEst.set(p.estudiante_id, {
+          parcial1: p.parcial1,
+          recup1: p.recup1,
+          parcial2: p.parcial2,
+          recup2: p.recup2,
+          notaFinal: p.nota_final,
+          condicionFinal: p.condicion_final,
+          observaciones: p.observaciones,
+        });
+      }
 
       const histByEst = new Map<number, DbCalificacionJoinRow[]>();
       for (const row of calRes.results ?? []) {
@@ -2192,6 +2274,15 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           inscriptoCatedra: e.inscripto_catedra === 1,
           estadoCursada: e.estado_cursada,
           esExcepcion: e.es_excepcion === 1,
+          parciales: parcByEst.get(e.id) ?? {
+            parcial1: null,
+            recup1: null,
+            parcial2: null,
+            recup2: null,
+            notaFinal: ultima?.ausente ? 'Aus.' : ultima?.nota !== undefined && ultima?.nota !== null ? String(ultima.nota) : null,
+            condicionFinal: ultima?.condicion ?? null,
+            observaciones: ultima?.observaciones ?? null,
+          },
           ultimaCalificacion: ultima,
           historial: rawHist.map((h) => ({
             id: h.id,
@@ -2222,6 +2313,126 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         },
         alumnos,
       });
+    },
+  );
+
+  // Guardar Libro/Folio/Fecha de cierre y parciales/recuperatorios de cursada (Planilla Final ISET 820)
+  app.put(
+    '/api/docente/catedras/:id/parciales',
+    requirePermission('calificaciones:cargar'),
+    async (c) => {
+      await ensureCursadaParcialesSchema(c.env.DB);
+      const user = c.get('user')!;
+      const catedraId = Number(c.req.param('id'));
+      if (!Number.isInteger(catedraId) || catedraId <= 0) {
+        return c.json({ error: 'ID de cátedra inválido.' }, 400);
+      }
+
+      if (user.rol === 'DOCENTE') {
+        const belongs = await c.env.DB.prepare(
+          `SELECT cd.id FROM catedra_docentes cd
+           JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id
+           WHERE cd.catedra_id = ? AND dp.usuario_id = ? LIMIT 1`,
+        )
+          .bind(catedraId, user.userId)
+          .first<{ id: number }>();
+        if (!belongs) {
+          return c.json({ error: 'No estás asignado a esta cátedra.' }, 403);
+        }
+      }
+
+      const body = (await c.req.json().catch(() => null)) as {
+        libroCursada?: string | null;
+        folioCursada?: string | null;
+        fechaCierreCursada?: string | null;
+        items?: Array<{
+          estudianteId: number;
+          parcial1?: string | null;
+          recup1?: string | null;
+          parcial2?: string | null;
+          recup2?: string | null;
+          notaFinal?: string | null;
+          condicionFinal?: string | null;
+          observaciones?: string | null;
+        }>;
+      } | null;
+      if (!body) {
+        return c.json({ error: 'Cuerpo inválido.' }, 400);
+      }
+
+      if (
+        body.libroCursada !== undefined ||
+        body.folioCursada !== undefined ||
+        body.fechaCierreCursada !== undefined
+      ) {
+        const cur = await c.env.DB.prepare(
+          `SELECT libro_cursada, folio_cursada, fecha_cierre_cursada FROM catedras WHERE id = ?`,
+        )
+          .bind(catedraId)
+          .first<{
+            libro_cursada: string | null;
+            folio_cursada: string | null;
+            fecha_cierre_cursada: string | null;
+          }>();
+        if (!cur) return c.json({ error: 'Cátedra no encontrada.' }, 404);
+        await c.env.DB.prepare(
+          `UPDATE catedras
+           SET libro_cursada = ?, folio_cursada = ?, fecha_cierre_cursada = ?
+           WHERE id = ?`,
+        )
+          .bind(
+            body.libroCursada !== undefined ? (body.libroCursada?.trim() || null) : cur.libro_cursada,
+            body.folioCursada !== undefined ? (body.folioCursada?.trim() || null) : cur.folio_cursada,
+            body.fechaCierreCursada !== undefined
+              ? (body.fechaCierreCursada?.trim() || null)
+              : cur.fecha_cierre_cursada,
+            catedraId,
+          )
+          .run();
+      }
+
+      const normVal = (v: string | null | undefined): string | null => {
+        if (v === null || v === undefined) return null;
+        const s = String(v).trim();
+        return s.length > 0 ? s.slice(0, 20) : null;
+      };
+
+      let savedCount = 0;
+      for (const item of (body.items ?? []).slice(0, 500)) {
+        const estId = Number(item.estudianteId);
+        if (!Number.isInteger(estId) || estId <= 0) continue;
+        await c.env.DB.prepare(
+          `INSERT INTO cursada_parciales
+             (catedra_id, estudiante_id, parcial1, recup1, parcial2, recup2, nota_final, condicion_final, observaciones, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+           ON CONFLICT(catedra_id, estudiante_id) DO UPDATE SET
+             parcial1 = excluded.parcial1,
+             recup1 = excluded.recup1,
+             parcial2 = excluded.parcial2,
+             recup2 = excluded.recup2,
+             nota_final = excluded.nota_final,
+             condicion_final = excluded.condicion_final,
+             observaciones = excluded.observaciones,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`,
+        )
+          .bind(
+            catedraId,
+            estId,
+            normVal(item.parcial1),
+            normVal(item.recup1),
+            normVal(item.parcial2),
+            normVal(item.recup2),
+            normVal(item.notaFinal),
+            normVal(item.condicionFinal),
+            item.observaciones ? String(item.observaciones).trim().slice(0, 250) : null,
+            user.userId,
+          )
+          .run();
+        savedCount++;
+      }
+
+      return c.json({ ok: true, savedCount });
     },
   );
 

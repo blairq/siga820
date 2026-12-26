@@ -30,6 +30,7 @@ import { navigateHash, useHashRoute } from '../lib/hash-router';
 
 interface DocentePerfil {
   id: number;
+  dni?: string | null;
   apellido: string;
   nombre: string;
   tituloHabilitante: string | null;
@@ -57,6 +58,9 @@ interface CatedraDocente {
   comision: string;
   horario: string | null;
   aula: string | null;
+  libroCursada?: string | null;
+  folioCursada?: string | null;
+  fechaCierreCursada?: string | null;
   parejaPedagogica: boolean;
   docentes?: Array<{ nombreCompleto: string; rolEnCatedra: string }>;
 }
@@ -71,6 +75,15 @@ interface AlumnoCatedra {
   notaFinal: number | null;
   inscriptoCatedra?: boolean;
   cohorte?: number;
+  parciales?: {
+    parcial1: string | null;
+    recup1: string | null;
+    parcial2: string | null;
+    recup2: string | null;
+    notaFinal: string | null;
+    condicionFinal: string | null;
+    observaciones: string | null;
+  };
   historial: CalificacionHistorial[];
 }
 
@@ -1137,6 +1150,12 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           docenteTitularLabel={
             perfil ? `${perfil.apellido}, ${perfil.nombre}` : 'Docente Responsable'
           }
+          docenteDni={perfil?.dni ?? null}
+          notify={notify}
+          onSaved={() => {
+            void loadCatedras();
+            void loadAlumnos(selectedCat.id);
+          }}
           onClose={() => setPlanillaModalOpen(false)}
         />
       )}
