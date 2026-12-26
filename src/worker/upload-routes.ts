@@ -161,6 +161,32 @@ export function registerResumableUploadRoutes(
     if (d.target === 'documento_estudiante' && !perms.has('documentos:subir')) {
       return c.json({ error: 'Permiso insuficiente (documentos:subir).' }, 403);
     }
+    if (d.target === 'documento_estudiante' && user.rol === 'ESTUDIANTE') {
+      const tipoDoc = String(d.metadata?.tipoDocumento ?? 'OTRO');
+      const ownEst = await c.env.DB.prepare(
+        `SELECT id FROM estudiantes WHERE usuario_id = ? LIMIT 1`,
+      )
+        .bind(user.userId)
+        .first<{ id: number }>();
+      if (ownEst) {
+        const approved = await c.env.DB.prepare(
+          `SELECT id FROM documentos_estudiante
+           WHERE estudiante_id = ? AND tipo = ? AND estado_validacion = 'APROBADO'
+           LIMIT 1`,
+        )
+          .bind(ownEst.id, tipoDoc)
+          .first<{ id: number }>();
+        if (approved) {
+          return c.json(
+            {
+              error:
+                'Este documento ya fue aprobado por Secretaría y no puede volver a enviarse ni reemplazarse.',
+            },
+            409,
+          );
+        }
+      }
+    }
     if (d.target === 'catedra_documento' && !perms.has('catedra_docs:gestionar')) {
       return c.json({ error: 'Permiso insuficiente (catedra_docs:gestionar).' }, 403);
     }

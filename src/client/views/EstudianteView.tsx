@@ -18,6 +18,7 @@ import {
   FileCheck2,
   Map as MapIcon,
   ClipboardList,
+  Trash2,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -278,6 +279,27 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
 
   const handlePdfReady = async (file: File, pageCount: number) => {
     await startResumableDocUpload(file, scannerDocType, pageCount);
+  };
+
+  const handleDeleteDoc = async (doc: DocumentoRow) => {
+    if (doc.estado_validacion === 'APROBADO') return;
+    if (
+      !window.confirm(
+        `¿Eliminar "${doc.nombre_archivo}" (${DOC_TYPE_LABELS[doc.tipo] || doc.tipo})? Podrás volver a escanearlo o subir otro PDF.`,
+      )
+    ) {
+      return;
+    }
+    setBusyId(`del-doc-${doc.id}`);
+    try {
+      await apiFetch(`/api/documentos/${doc.id}`, { method: 'DELETE' });
+      notify('Documento eliminado. Ya podés volver a subirlo.', 'info');
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo eliminar el documento', 'error');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   if (loading) {
@@ -817,17 +839,33 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
               {REQUIRED_DOCS.map((tipo) => {
                 const uploaded = data.documentos.find((d) => d.tipo === tipo);
+                const isApproved = uploaded?.estado_validacion === 'APROBADO';
                 return (
                   <div
                     key={tipo}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3.5"
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3.5 sm:flex-row sm:items-center"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[var(--text)]">
-                        {DOC_TYPE_LABELS[tipo] || tipo}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-[var(--text)]">
+                          {DOC_TYPE_LABELS[tipo] || tipo}
+                        </p>
+                        {uploaded && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              isApproved
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : uploaded.estado_validacion === 'RECHAZADO'
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {isApproved ? 'APROBADO · Definitivo' : uploaded.estado_validacion}
+                          </span>
+                        )}
+                      </div>
                       {uploaded ? (
-                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                        <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
                           {uploaded.nombre_archivo} · {formatBytes(uploaded.tamano_bytes)}
                         </p>
                       ) : (
@@ -836,7 +874,7 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                       {uploaded?.observacion_secretaria && (
                         <p
                           className={`mt-1 text-[11px] font-medium ${
-                            uploaded.estado_validacion === 'APROBADO'
+                            isApproved
                               ? 'text-emerald-700 dark:text-emerald-300'
                               : uploaded.estado_validacion === 'RECHAZADO'
                                 ? 'text-rose-600 dark:text-rose-400'
@@ -847,31 +885,48 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         </p>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      {uploaded ? (
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                            uploaded.estado_validacion === 'APROBADO'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : uploaded.estado_validacion === 'RECHAZADO'
-                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                          }`}
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      {uploaded && (
+                        <a
+                          href={`/api/documentos/${uploaded.id}/archivo`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent)] hover:border-[var(--accent)]"
                         >
-                          {uploaded.estado_validacion}
+                          <FileText className="h-3.5 w-3.5" /> Ver PDF
+                        </a>
+                      )}
+                      {uploaded && !isApproved && (
+                        <button
+                          type="button"
+                          disabled={busyId === `del-doc-${uploaded.id}`}
+                          onClick={() => void handleDeleteDoc(uploaded)}
+                          title="Eliminar para volver a subir"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 disabled:opacity-45"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Eliminar
+                        </button>
+                      )}
+                      {!isApproved ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setScannerDocType(tipo);
+                            setScannerOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F766E]"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          {uploaded ? 'Re-escanear' : 'Escanear'}
+                        </button>
+                      ) : (
+                        <span
+                          title="Documento aprobado por Secretaría; no puede eliminarse ni reenviarse"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        >
+                          <Lock className="h-3 w-3" /> Validado
                         </span>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScannerDocType(tipo);
-                          setScannerOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F766E]"
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                        {uploaded ? 'Re-escanear' : 'Escanear'}
-                      </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -920,14 +975,26 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                           </span>
                         </td>
                         <td className="py-2.5 text-right">
-                          <a
-                            href={`/api/documentos/${doc.id}/archivo`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
-                          >
-                            <FileText className="h-3.5 w-3.5" /> Ver PDF
-                          </a>
+                          <div className="inline-flex items-center gap-2">
+                            <a
+                              href={`/api/documentos/${doc.id}/archivo`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline"
+                            >
+                              <FileText className="h-3.5 w-3.5" /> Ver PDF
+                            </a>
+                            {doc.estado_validacion !== 'APROBADO' && (
+                              <button
+                                type="button"
+                                disabled={busyId === `del-doc-${doc.id}`}
+                                onClick={() => void handleDeleteDoc(doc)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 px-2 py-0.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/10 disabled:opacity-45"
+                              >
+                                <Trash2 className="h-3 w-3" /> Eliminar
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))

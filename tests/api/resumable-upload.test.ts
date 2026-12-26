@@ -72,19 +72,38 @@ describe('Resumable Chunked Upload Standard (SHA-256 + Resume + Security)', () =
     const fullHash = sha256Hex(pdfBytes);
     const chunkSize = 20 * 1024;
 
-    // 1. Iniciar sesión de subida
+    // 0. Verificar que un tipo de documento ya APROBADO en el legajo devuelve 409
+    const blockedApproved = await app.fetch(
+      new Request('http://localhost:8787/api/uploads/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: estCookie },
+        body: JSON.stringify({
+          target: 'documento_estudiante',
+          fileName: 'titulo-duplicado.pdf',
+          mimeType: 'application/pdf',
+          totalBytes: pdfBytes.byteLength,
+          chunkSize,
+          expectedSha256: fullHash,
+          metadata: { tipoDocumento: 'TITULO_SECUNDARIO' },
+        }),
+      }),
+      env,
+    );
+    expect(blockedApproved.status).toBe(409);
+
+    // 1. Iniciar sesión de subida con un tipo aún no aprobado
     const initRes = await app.fetch(
       new Request('http://localhost:8787/api/uploads/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: estCookie },
         body: JSON.stringify({
           target: 'documento_estudiante',
-          fileName: 'titulo-secundario-escaneado.pdf',
+          fileName: 'certificado-medico-escaneado.pdf',
           mimeType: 'application/pdf',
           totalBytes: pdfBytes.byteLength,
           chunkSize,
           expectedSha256: fullHash,
-          metadata: { tipoDocumento: 'TITULO_SECUNDARIO' },
+          metadata: { tipoDocumento: 'CERTIFICADO_MEDICO' },
         }),
       }),
       env,

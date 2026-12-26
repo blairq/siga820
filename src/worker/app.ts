@@ -88,6 +88,7 @@ const ALL_TABLES = [
   'actas_final',
   'mesa_final_resultados',
   'organigrama_cargos',
+  'aulas',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -3401,6 +3402,24 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           return c.json({ error: 'No podés subir documentos en el legajo de otro estudiante.' }, 403);
         }
         estudianteId = own.id;
+
+        // Bloquear reenvío si el estudiante ya tiene un documento APROBADO del mismo tipo
+        const alreadyApproved = await c.env.DB.prepare(
+          `SELECT id FROM documentos_estudiante
+           WHERE estudiante_id = ? AND tipo = ? AND estado_validacion = 'APROBADO'
+           LIMIT 1`,
+        )
+          .bind(estudianteId, tipoDocumento)
+          .first<{ id: number }>();
+        if (alreadyApproved) {
+          return c.json(
+            {
+              error:
+                'Este documento ya fue aprobado por Secretaría y no puede volver a enviarse ni reemplazarse.',
+            },
+            409,
+          );
+        }
       } else {
         if (!targetEstudianteId) {
           return c.json({ error: 'Indicá estudianteId para cargar el documento.' }, 400);

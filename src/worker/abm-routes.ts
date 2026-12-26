@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { requireAnyPermission, requirePermission } from './auth';
+import { requireAnyPermission, requireAuth, requirePermission } from './auth';
 import type { AppVars, Env } from './env';
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -847,4 +847,190 @@ export function registerAbmRoutes(
     });
     return c.json({ ok: true });
   });
+
+  /* ================================================================ */
+  /* ABM DE AULAS, EDIFICIOS Y PISOS                                  */
+  /* ================================================================ */
+  const aulaSchema = z.object({
+    codigo: z.string().trim().min(1).max(40),
+    nombre: z.string().trim().min(2).max(120),
+    edificio: z.string().trim().min(1).max(120).default('Sede Central'),
+    piso: z.string().trim().min(1).max(60).default('Planta Baja'),
+    tipo: z.enum(['AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'OTRO']).default('AULA'),
+    capacidad: z.coerce.number().int().min(1).max(2000).nullable().optional(),
+    equipamiento: z.string().trim().max(300).nullable().optional(),
+    observaciones: z.string().trim().max(400).nullable().optional(),
+    activa: z.boolean().optional().default(true),
+  });
+
+  async function ensureAulasTableAndSeed(db: D1Database): Promise<void> {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS aulas (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          codigo TEXT NOT NULL UNIQUE,
+          nombre TEXT NOT NULL,
+          edificio TEXT NOT NULL DEFAULT 'Sede Central',
+          piso TEXT NOT NULL DEFAULT 'Planta Baja',
+          tipo TEXT NOT NULL DEFAULT 'AULA' CHECK (
+            tipo IN ('AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'OTRO')
+          ),
+          capacidad INTEGER,
+          equipamiento TEXT,
+          observaciones TEXT,
+          activa INTEGER NOT NULL DEFAULT 1 CHECK (activa IN (0, 1)),
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+          updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        )`,
+      )
+      .run();
+
+    const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM aulas`).first<{ c: number }>();
+    if (Number(cnt?.c ?? 0) > 0) return;
+
+    const defaults = [
+      ['A-101', 'Aula 101', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, proyector'],
+      ['A-102', 'Aula 102', 'Sede Central', 'Planta Baja', 'AULA', 35, 'Pizarra blanca, TV 55"'],
+      ['LAB-INF', 'Laboratorio de Informática', 'Sede Central', '1° Piso', 'LABORATORIO', 28, '28 PCs, proyector, red LAN'],
+      ['TAL-MM', 'Taller de Multimedios y Audio', 'Sede Central', '1° Piso', 'TALLER', 24, 'Islas de edición, consola de audio'],
+      ['TAL-CONF', 'Taller de Indumentaria y Confección', 'Sede Central', 'Planta Baja', 'TALLER', 22, 'Máquinas industriales, mesas de corte'],
+      ['A-VIRTUAL', 'Aula Virtual Institucional', 'Campus Virtual', 'Online', 'VIRTUAL', 100, 'Google Meet / Classroom'],
+    ] as const;
+
+    for (const [codigo, nombre, edificio, piso, tipo, capacidad, equipamiento] of defaults) {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, activa)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        )
+        .bind(codigo, nombre, edificio, piso, tipo, capacidad, equipamiento)
+        .run();
+    }
+  }
+
+  app.get('/api/aulas', requireAuth(), async (c) => {
+    await ensureAulasTableAndSeed(c.env.DB);
+    const { results } = await c.env.DB.prepare(
+      `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa
+       FROM aulas
+       ORDER BY activa DESC, edificio ASC, piso ASC, nombre ASC`,
+    ).all();
+
+    return c.json({
+      aulas: ((results ?? []) as Array<Record<string, unknown>>).map((r) => ({
+        id: Number(r.id),
+        codigo: String(r.codigo),
+        nombre: String(r.nombre),
+        edificio: String(r.edificio),
+        piso: String(r.piso),
+        tipo: String(r.tipo),
+        capacidad: r.capacidad !== null ? Number(r.capacidad) : null,
+        equipamiento: r.equipamiento ? String(r.equipamiento) : null,
+        observaciones: r.observaciones ? String(r.observaciones) : null,
+        activa: r.activa === 1,
+        etiqueta: `${r.nombre} · ${r.edificio} (${r.piso})`,
+      })),
+    });
+  });
+
+  app.post(
+    '/api/aulas',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureAulasTableAndSeed(c.env.DB);
+      const body = await c.req.json().catch(() => null);
+      const parsed = aulaSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de aula inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      const dup = await c.env.DB.prepare(`SELECT id FROM aulas WHERE UPPER(codigo) = UPPER(?) LIMIT 1`)
+        .bind(d.codigo)
+        .first<{ id: number }>();
+      if (dup) return c.json({ error: `Ya existe un aula con código "${d.codigo}".` }, 409);
+
+      const ins = await c.env.DB.prepare(
+        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          d.codigo,
+          d.nombre,
+          d.edificio,
+          d.piso,
+          d.tipo,
+          d.capacidad ?? null,
+          d.equipamiento ?? null,
+          d.observaciones ?? null,
+          d.activa ? 1 : 0,
+        )
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+      await writeAudit(c, {
+        accion: 'ALTA_AULA',
+        entidad: 'aulas',
+        entidadId: newId,
+        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso },
+      });
+      return c.json({ ok: true, id: newId }, 201);
+    },
+  );
+
+  app.put(
+    '/api/aulas/:id',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureAulasTableAndSeed(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      const body = await c.req.json().catch(() => null);
+      const parsed = aulaSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de aula inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      await c.env.DB.prepare(
+        `UPDATE aulas
+         SET codigo = ?, nombre = ?, edificio = ?, piso = ?, tipo = ?, capacidad = ?,
+             equipamiento = ?, observaciones = ?, activa = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(
+          d.codigo,
+          d.nombre,
+          d.edificio,
+          d.piso,
+          d.tipo,
+          d.capacidad ?? null,
+          d.equipamiento ?? null,
+          d.observaciones ?? null,
+          d.activa ? 1 : 0,
+          id,
+        )
+        .run();
+      await writeAudit(c, {
+        accion: 'MODIFICACION_AULA',
+        entidad: 'aulas',
+        entidadId: id,
+        detalle: { codigo: d.codigo, nombre: d.nombre, edificio: d.edificio, piso: d.piso },
+      });
+      return c.json({ ok: true, id });
+    },
+  );
+
+  app.delete(
+    '/api/aulas/:id',
+    requireAnyPermission(['catedras:administrar', 'calendario_academico:gestionar']),
+    async (c) => {
+      await ensureAulasTableAndSeed(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      await c.env.DB.prepare(`DELETE FROM aulas WHERE id = ?`).bind(id).run();
+      await writeAudit(c, {
+        accion: 'BAJA_AULA',
+        entidad: 'aulas',
+        entidadId: id,
+      });
+      return c.json({ ok: true });
+    },
+  );
 }

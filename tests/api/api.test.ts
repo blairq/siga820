@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(31);
+      expect(Object.keys(backupJson.tablas).length).toBe(32);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );

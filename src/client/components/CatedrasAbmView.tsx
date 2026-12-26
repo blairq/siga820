@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
+  Building2,
   Edit3,
   Layers,
   List,
@@ -46,28 +47,59 @@ interface Props {
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
+interface AulaRow {
+  id: number;
+  codigo: string;
+  nombre: string;
+  edificio: string;
+  piso: string;
+  tipo: 'AULA' | 'LABORATORIO' | 'TALLER' | 'AUDITORIO' | 'VIRTUAL' | 'OTRO';
+  capacidad: number | null;
+  equipamiento: string | null;
+  observaciones: string | null;
+  activa: boolean;
+  etiqueta: string;
+}
+
 export function CatedrasAbmView({ canEdit, notify }: Props) {
   const hashRoute = useHashRoute();
-  const [subTab, setSubTabState] = useState<'listado' | 'calendario'>(() =>
-    hashRoute.segments[1] === 'calendario' || hashRoute.segments[2] === 'calendario'
-      ? 'calendario'
-      : 'listado',
-  );
+  const [subTab, setSubTabState] = useState<'listado' | 'calendario' | 'aulas'>(() => {
+    const seg = hashRoute.segments[1] ?? hashRoute.segments[2];
+    if (seg === 'calendario') return 'calendario';
+    if (seg === 'aulas') return 'aulas';
+    return 'listado';
+  });
   const [catedras, setCatedras] = useState<CatedraAdminRow[]>([]);
+  const [aulas, setAulas] = useState<AulaRow[]>([]);
   const [planes, setPlanes] = useState<PlanResumen[]>([]);
   const [docentes, setDocentes] = useState<DocenteOption[]>([]);
   const [planDetalle, setPlanDetalle] = useState<PlanDetalle | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const setSubTab = (next: 'listado' | 'calendario') => {
+  // ABM Aulas modal
+  const [aulaModalOpen, setAulaModalOpen] = useState(false);
+  const [editingAulaId, setEditingAulaId] = useState<number | null>(null);
+  const [aCodigo, setACodigo] = useState('');
+  const [aNombre, setANombre] = useState('');
+  const [aEdificio, setAEdificio] = useState('Sede Central');
+  const [aPiso, setAPiso] = useState('Planta Baja');
+  const [aTipo, setATipo] = useState<AulaRow['tipo']>('AULA');
+  const [aCapacidad, setACapacidad] = useState('35');
+  const [aEquipamiento, setAEquipamiento] = useState('');
+  const [aObs, setAObs] = useState('');
+  const [aActiva, setAActiva] = useState(true);
+  const [savingAula, setSavingAula] = useState(false);
+
+  const setSubTab = (next: 'listado' | 'calendario' | 'aulas') => {
     setSubTabState(next);
     navigateHash(`/catedras/${next}`);
   };
 
   useEffect(() => {
     if (hashRoute.segments[0] === 'catedras') {
-      if (hashRoute.segments[1] === 'calendario' || hashRoute.segments[1] === 'listado') {
-        setSubTabState(hashRoute.segments[1]);
+      const seg = hashRoute.segments[1];
+      if (seg === 'calendario' || seg === 'listado' || seg === 'aulas') {
+        setSubTabState(seg);
       }
     }
   }, [hashRoute.segments]);
@@ -94,12 +126,14 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, pRes, dRes] = await Promise.all([
+      const [cRes, pRes, dRes, aRes] = await Promise.all([
         apiFetch<{ catedras: CatedraAdminRow[] }>('/api/admin/catedras'),
         apiFetch<{ vigentes: PlanResumen[]; planes: PlanResumen[] }>('/api/planes'),
         apiFetch<{ docentes: DocenteOption[] }>('/api/admin/docentes'),
+        apiFetch<{ aulas: AulaRow[] }>('/api/aulas').catch(() => ({ aulas: [] as AulaRow[] })),
       ]);
       setCatedras(cRes.catedras);
+      setAulas(aRes.aulas ?? []);
       const list = pRes.vigentes.length > 0 ? pRes.vigentes : pRes.planes;
       setPlanes(list);
       setDocentes(dRes.docentes);
@@ -337,10 +371,139 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
         >
           <Layers className="h-4 w-4" /> Calendario Maestro por Capas + Google Calendar
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('aulas')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'aulas'
+              ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+              : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+          }`}
+        >
+          <Building2 className="h-4 w-4" /> Aulas, Edificios y Pisos ({aulas.length})
+        </button>
       </div>
 
       {subTab === 'calendario' ? (
         <CalendarioCatedrasCapasView notify={notify} />
+      ) : subTab === 'aulas' ? (
+        <div className="siga-card space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-lg font-bold">
+                Catálogo de Aulas, Edificios y Pisos ({aulas.length})
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                Definí edificios, pisos, capacidad y equipamiento. Las aulas activas aparecen al armar horarios de cátedras.
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAulaId(null);
+                  setACodigo('');
+                  setANombre('');
+                  setAEdificio('Sede Central');
+                  setAPiso('Planta Baja');
+                  setATipo('AULA');
+                  setACapacidad('35');
+                  setAEquipamiento('');
+                  setAObs('');
+                  setAActiva(true);
+                  setAulaModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                <Plus className="h-4 w-4" /> Nueva Aula
+              </button>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                  <th className="py-2 pr-3">Código</th>
+                  <th className="py-2 pr-3">Aula</th>
+                  <th className="py-2 pr-3">Edificio</th>
+                  <th className="py-2 pr-3">Piso</th>
+                  <th className="py-2 pr-3">Tipo</th>
+                  <th className="py-2 pr-3">Cap.</th>
+                  <th className="py-2 pr-3">Equipamiento</th>
+                  {canEdit && <th className="py-2 text-right">Acciones</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]/60">
+                {aulas.map((a) => (
+                  <tr key={a.id} className={a.activa ? '' : 'opacity-55'}>
+                    <td className="py-2.5 pr-3 font-mono font-bold text-[var(--accent)]">{a.codigo}</td>
+                    <td className="py-2.5 pr-3 font-semibold">
+                      {a.nombre}
+                      {!a.activa && (
+                        <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[11px] font-bold text-rose-600">
+                          Inactiva
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3">{a.edificio}</td>
+                    <td className="py-2.5 pr-3 font-medium">{a.piso}</td>
+                    <td className="py-2.5 pr-3">
+                      <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold">
+                        {a.tipo}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono">{a.capacidad ?? '—'}</td>
+                    <td className="py-2.5 pr-3 text-[var(--text-muted)]">{a.equipamiento || '—'}</td>
+                    {canEdit && (
+                      <td className="py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAulaId(a.id);
+                              setACodigo(a.codigo);
+                              setANombre(a.nombre);
+                              setAEdificio(a.edificio);
+                              setAPiso(a.piso);
+                              setATipo(a.tipo);
+                              setACapacidad(a.capacidad ? String(a.capacidad) : '');
+                              setAEquipamiento(a.equipamiento ?? '');
+                              setAObs(a.observaciones ?? '');
+                              setAActiva(a.activa);
+                              setAulaModalOpen(true);
+                            }}
+                            className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                            aria-label="Editar aula"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar el aula "${a.nombre}" (${a.codigo})?`)) return;
+                              try {
+                                await apiFetch(`/api/aulas/${a.id}`, { method: 'DELETE' });
+                                notify('Aula eliminada.', 'info');
+                                await load();
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Error eliminando aula', 'error');
+                              }
+                            }}
+                            className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                            aria-label="Eliminar aula"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       ) : (
         <div className="siga-card divide-y divide-[var(--border)] overflow-hidden">
         {catedras.map((cat) => (
@@ -493,16 +656,32 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold">Aula principal</label>
-                <input
-                  type="text"
-                  value={aula}
-                  onChange={(e) => setAula(e.target.value)}
-                  placeholder="Ej. Aula 2 / Lab 1"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                />
-              </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Aula principal (Edificio / Piso)</label>
+              <select
+                value={aulas.some((a) => a.etiqueta === aula) ? aula : '__custom__'}
+                onChange={(e) => {
+                  if (e.target.value !== '__custom__') setAula(e.target.value);
+                }}
+                className="mb-1.5 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              >
+                <option value="__custom__">— Elegir aula del catálogo o escribir abajo —</option>
+                {aulas
+                  .filter((a) => a.activa)
+                  .map((a) => (
+                    <option key={a.id} value={a.etiqueta}>
+                      {a.etiqueta} ({a.tipo}{a.capacidad ? ` · ${a.capacidad} pers.` : ''})
+                    </option>
+                  ))}
+              </select>
+              <input
+                type="text"
+                value={aula}
+                onChange={(e) => setAula(e.target.value)}
+                placeholder="Ej. Aula 101 · Sede Central (Planta Baja)"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Código Classroom (opcional)</label>
                 <input
@@ -598,6 +777,177 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
               >
                 Asignar
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal ABM Aula / Edificio / Piso */}
+      {aulaModalOpen && canEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingAula(true);
+              try {
+                const payload = {
+                  codigo: aCodigo.trim(),
+                  nombre: aNombre.trim(),
+                  edificio: aEdificio.trim(),
+                  piso: aPiso.trim(),
+                  tipo: aTipo,
+                  capacidad: aCapacidad ? Number(aCapacidad) : null,
+                  equipamiento: aEquipamiento.trim() || null,
+                  observaciones: aObs.trim() || null,
+                  activa: aActiva,
+                };
+                if (editingAulaId) {
+                  await apiFetch(`/api/aulas/${editingAulaId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Aula actualizada.', 'success');
+                } else {
+                  await apiFetch('/api/aulas', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Aula creada.', 'success');
+                }
+                setAulaModalOpen(false);
+                await load();
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Error guardando aula', 'error');
+              } finally {
+                setSavingAula(false);
+              }
+            }}
+            className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold">
+                {editingAulaId ? 'Editar Aula / Espacio' : 'Nueva Aula / Espacio'}
+              </h3>
+              <button type="button" onClick={() => setAulaModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Código *</label>
+                <input
+                  type="text"
+                  required
+                  value={aCodigo}
+                  onChange={(e) => setACodigo(e.target.value)}
+                  placeholder="Ej. A-201"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Nombre del aula *</label>
+                <input
+                  type="text"
+                  required
+                  value={aNombre}
+                  onChange={(e) => setANombre(e.target.value)}
+                  placeholder="Ej. Aula 201 / Lab Redes"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Edificio / Sede *</label>
+                <input
+                  type="text"
+                  required
+                  value={aEdificio}
+                  onChange={(e) => setAEdificio(e.target.value)}
+                  placeholder="Ej. Sede Central / Anexo Rawson"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Piso / Nivel *</label>
+                <input
+                  type="text"
+                  required
+                  value={aPiso}
+                  onChange={(e) => setAPiso(e.target.value)}
+                  placeholder="Ej. Planta Baja / 1° Piso / 2° Piso"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Tipo de espacio</label>
+                <select
+                  value={aTipo}
+                  onChange={(e) => setATipo(e.target.value as AulaRow['tipo'])}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                >
+                  <option value="AULA">Aula común</option>
+                  <option value="LABORATORIO">Laboratorio</option>
+                  <option value="TALLER">Taller</option>
+                  <option value="AUDITORIO">Auditorio / SUM</option>
+                  <option value="VIRTUAL">Aula Virtual</option>
+                  <option value="OTRO">Otro</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Capacidad (personas)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={aCapacidad}
+                  onChange={(e) => setACapacidad(e.target.value)}
+                  placeholder="35"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Equipamiento disponible</label>
+              <input
+                type="text"
+                value={aEquipamiento}
+                onChange={(e) => setAEquipamiento(e.target.value)}
+                placeholder="Ej. Proyector, 25 PCs, aire acondicionado, pizarra"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={aActiva}
+                onChange={(e) => setAActiva(e.target.checked)}
+              />
+              Aula activa (disponible para asignar a cátedras y mesas)
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAulaModalOpen(false)}
+                className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingAula}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                {savingAula ? 'Guardando...' : 'Guardar Aula'}
               </button>
             </div>
           </form>
