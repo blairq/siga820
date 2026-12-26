@@ -196,6 +196,9 @@ dialog[open] {
   .no-print {
     display: none !important;
   }
+  body.siga-printing-modal #root {
+    display: none !important;
+  }
   .print-only-area {
     box-shadow: none !important;
     border: none !important;

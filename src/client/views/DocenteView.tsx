@@ -21,9 +21,11 @@ import {
   Search,
   MapPin,
   Calendar,
+  Printer,
 } from 'lucide-react';
 import { apiFetch, CalificacionHistorial, formatAula, formatDateAR, formatDni } from '../lib/api';
 import { CatedraDocsManager } from '../components/CatedraDocsManager';
+import { PlanillaFinalCursadaModal } from '../components/PlanillaFinalCursadaModal';
 import { navigateHash, useHashRoute } from '../lib/hash-router';
 
 interface DocentePerfil {
@@ -98,6 +100,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   const [catSearch, setCatSearch] = useState('');
   const [alumnoSearch, setAlumnoSearch] = useState('');
   const [soloInscriptos, setSoloInscriptos] = useState(true);
+  const [planillaModalOpen, setPlanillaModalOpen] = useState(false);
   const [catSubTab, setCatSubTabState] = useState<'alumnos' | 'material'>(() =>
     hashRoute.segments[2] === 'material' || hashRoute.segments[3] === 'material'
       ? 'material'
@@ -664,9 +667,18 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                         </button>
                       )}
                     </div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
-                      <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} estudiantes en vista
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPlanillaModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:opacity-90 dark:bg-[#0D9488]"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Imprimir Planilla Final
+                      </button>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
+                        <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} estudiantes en vista
+                      </span>
+                    </div>
                   </div>
 
                   {loadingAlumnos ? (
@@ -1117,6 +1129,17 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           </div>,
           document.body,
         )}
+
+      {planillaModalOpen && selectedCat && (
+        <PlanillaFinalCursadaModal
+          catedra={selectedCat}
+          alumnos={filteredAlumnos}
+          docenteTitularLabel={
+            perfil ? `${perfil.apellido}, ${perfil.nombre}` : 'Docente Responsable'
+          }
+          onClose={() => setPlanillaModalOpen(false)}
+        />
+      )}
     </div>
   );
 }
