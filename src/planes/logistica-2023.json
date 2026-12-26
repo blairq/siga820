@@ -1,0 +1,290 @@
+{
+  "codigo": "Logística2023",
+  "nombre": "Tecnicatura Superior en Logística",
+  "nombreCorto": "Logística",
+  "normativa": "DCI 2022 (DGES Chubut)",
+  "anioInicio": 2023,
+  "vigente": true,
+  "estado": "VIGENTE",
+  "totalUC": 24,
+  "totalHC": 2792,
+  "totalHR": 1861,
+  "tieneParejaPedagogica": true,
+  "tieneTripleEje": true,
+  "imagenPortada": "/assets/career-logistica.jpg",
+  "notaInstitucional": "Plan 100% anual con triple eje de correlatividades (regular para cursar, aprobada para cursar y aprobada para aprobar/rendir final). La UC 24 (Práctica Profesional Integral) se dicta en pareja pedagógica (2 docentes + 200 HC de campo).",
+  "materias": [
+    {
+      "numero": 1,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Problemáticas Socioculturales Contemporáneas",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 2,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Inglés",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 3,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Informática",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 4,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Análisis Matemático",
+      "hcSemanales": 5,
+      "hcTotales": 160,
+      "correlativas": {}
+    },
+    {
+      "numero": 5,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Economía",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 6,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Seguridad e Higiene",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 7,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Logística I",
+      "hcSemanales": 5,
+      "hcTotales": 160,
+      "correlativas": {}
+    },
+    {
+      "numero": 8,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Derecho del Transporte",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 9,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Probabilidad y Estadística",
+      "hcSemanales": 5,
+      "hcTotales": 160,
+      "correlativas": { "reg": [4], "aprobFinal": [4] }
+    },
+    {
+      "numero": 10,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Inglés Técnico",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [2], "aprobFinal": [2] }
+    },
+    {
+      "numero": 11,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Logística II",
+      "hcSemanales": 5,
+      "hcTotales": 160,
+      "correlativas": { "reg": [7], "aprobFinal": [7] }
+    },
+    {
+      "numero": 12,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Proyección Presupuestaria y Costos",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [4], "aprobFinal": [4] }
+    },
+    {
+      "numero": 13,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Derecho en Logística y Normativa Aduanera",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [7, 8], "aprobFinal": [7, 8] }
+    },
+    {
+      "numero": 14,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Gestión de Compras y Contrataciones",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [7], "aprobFinal": [7] }
+    },
+    {
+      "numero": 15,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Gestión del Transporte",
+      "hcSemanales": 4,
+      "hcTotales": 128,
+      "correlativas": { "reg": [7, 8], "aprobFinal": [7, 8] }
+    },
+    {
+      "numero": 16,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Práctica Informática vinculada a la Logística",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [2, 3, 4, 7], "aprobFinal": [2, 3, 4, 7] }
+    },
+    {
+      "numero": 17,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Ética y Formación Profesional",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "notaAuditoria": "Correlatividades transcriptas textualmente de la pág. 18 del DCI 2022 oficial (DGES Chubut, campo CFG). Se recomienda revisión con Secretaría ya que podrían haber sido copiadas en el DCI desde una fila contigua (Administración de Operaciones Logísticas).",
+      "correlativas": {
+        "reg": [11, 15],
+        "aprobCursar": [7, 8],
+        "aprobFinal": [11, 15]
+      }
+    },
+    {
+      "numero": 18,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Administración de Operaciones Logísticas",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [11, 14],
+        "aprobCursar": [7, 9],
+        "aprobFinal": [11, 14]
+      }
+    },
+    {
+      "numero": 19,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Procesos Industriales Asociados",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [14],
+        "aprobCursar": [7],
+        "aprobFinal": [14]
+      }
+    },
+    {
+      "numero": 20,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Sistemas Integrados de Gestión",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "aprobCursar": [6],
+        "aprobFinal": [6]
+      }
+    },
+    {
+      "numero": 21,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Control Estadístico de Procesos",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [9],
+        "aprobFinal": [9]
+      }
+    },
+    {
+      "numero": 22,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Gestión de Almacenes",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [7],
+        "aprobFinal": [7]
+      }
+    },
+    {
+      "numero": 23,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Estrategia Logística",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [11, 15],
+        "aprobCursar": [7],
+        "aprobFinal": [11, 15]
+      }
+    },
+    {
+      "numero": 24,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "PP",
+      "nombre": "Práctica Profesional Integral",
+      "hcSemanales": 3,
+      "hcTotales": 296,
+      "cantidadDocentes": 2,
+      "notaAuditoria": "Pareja pedagógica (2 docentes x 3 HC semanales + 200 HC de práctica en campo).",
+      "correlativas": {
+        "anioCompletoRegular": [2],
+        "anioCompletoAprobado": [1],
+        "anioCompletoAprobadoFinal": [2]
+      }
+    }
+  ]
+}

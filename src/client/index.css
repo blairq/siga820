@@ -1,0 +1,194 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-navy-950: #08121e;
+  --color-navy-900: #0f2744;
+  --color-navy-800: #16375e;
+  --color-navy-700: #1e4976;
+  --color-teal-700: #0f766e;
+  --color-teal-600: #0d9488;
+  --color-teal-500: #14b8a6;
+  --color-teal-400: #2dd4bf;
+  --color-amber-600: #b45309;
+  --color-amber-500: #d97706;
+  --color-amber-400: #f59e0b;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #f6f8fa;
+  --bg-subtle: #edf1f5;
+  --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --border: rgba(15, 39, 68, 0.1);
+  --border-strong: rgba(15, 39, 68, 0.18);
+  --text: #0f1c2e;
+  --text-muted: #506176;
+  --accent: #0d9488;
+  --accent-soft: rgba(13, 148, 136, 0.1);
+  --brand: #0f2744;
+  --brand-soft: rgba(15, 39, 68, 0.07);
+  --amber: #d97706;
+  --amber-soft: rgba(217, 119, 6, 0.12);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg: #08121e;
+  --bg-subtle: #0c1a2b;
+  --surface: #0f2035;
+  --surface-elevated: #132842;
+  --border: rgba(148, 197, 232, 0.14);
+  --border-strong: rgba(148, 197, 232, 0.25);
+  --text: #f0f6fc;
+  --text-muted: #93a8c1;
+  --accent: #2dd4bf;
+  --accent-soft: rgba(45, 212, 191, 0.14);
+  --brand: #e2ecf7;
+  --brand-soft: rgba(226, 236, 247, 0.08);
+  --amber: #f59e0b;
+  --amber-soft: rgba(245, 158, 11, 0.16);
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  min-height: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Editorial card surface */
+.siga-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(15, 39, 68, 0.04), 0 8px 24px -16px rgba(15, 39, 68, 0.12);
+}
+
+.dark .siga-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 28px -16px rgba(0, 0, 0, 0.55);
+}
+
+.siga-glass {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+}
+
+/* Subtle Patagonian topographic dot/grid texture */
+.patagonia-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgba(15, 39, 68, 0.07) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+.dark .patagonia-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgba(45, 212, 191, 0.08) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+/* Dialog backdrop */
+dialog::backdrop {
+  background: rgba(8, 18, 30, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+dialog[open] {
+  animation: siga-dialog-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes siga-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes siga-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: siga-fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Nice scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 39, 68, 0.2);
+  border-radius: 999px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 197, 232, 0.22);
+}
+
+/* Print stylesheet for Constancia de Materias Aprobadas (A4) */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-area {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
+
+/* Focus ring accessibility */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Safe area bottom padding for Android/iOS mobile nav */
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

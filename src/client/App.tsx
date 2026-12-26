@@ -1,0 +1,396 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  Map as MapIcon,
+  ClipboardCheck,
+  Camera,
+  FileText,
+  Users,
+  Shield,
+  ShieldCheck,
+  BookOpen,
+  FileCheck2,
+  Database,
+  HardDrive,
+  Eye,
+  LogOut,
+  Sun,
+  Moon,
+  CheckCircle2,
+  AlertCircle,
+  Info,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  apiFetch,
+  AuthUser,
+  DemoUser,
+  ROL_LABELS,
+  RolUsuario,
+} from './lib/api';
+import { LoginView } from './views/LoginView';
+import { EstudianteView } from './views/EstudianteView';
+import { DocenteView } from './views/DocenteView';
+import { SecretariaView } from './views/SecretariaView';
+import { AdminView } from './views/AdminView';
+import { AuditoriaView } from './views/AuditoriaView';
+
+interface NavItem {
+  id: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+}
+
+const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
+  ESTUDIANTE: [
+    { id: 'inicio', label: 'Inicio', icon: LayoutDashboard },
+    { id: 'mapa', label: 'Mapa', icon: MapIcon },
+    { id: 'inscripciones', label: 'Inscribirme', icon: ClipboardCheck },
+    { id: 'legajo', label: 'Escáner PDF', icon: Camera },
+    { id: 'analitico', label: 'Analítico', icon: FileText },
+  ],
+  DOCENTE: [
+    { id: 'inicio', label: 'Mis Cátedras', icon: BookOpen },
+    { id: 'privacidad', label: 'Mi Privacidad', icon: Shield },
+  ],
+  SECRETARIA: [
+    { id: 'inicio', label: 'Resumen', icon: LayoutDashboard },
+    { id: 'estudiantes', label: 'Estudiantes', icon: Users },
+    { id: 'documentos', label: 'Validar PDFs', icon: FileCheck2 },
+  ],
+  ADMIN: [
+    { id: 'inicio', label: 'Usuarios', icon: Users },
+    { id: 'rbac', label: 'Seguridad RBAC', icon: ShieldCheck },
+    { id: 'seed', label: 'Carga Seed Data', icon: Database },
+    { id: 'planes', label: 'Planes DCI', icon: BookOpen },
+    { id: 'backups', label: 'Respaldos', icon: HardDrive },
+  ],
+  AUDITORIA: [{ id: 'inicio', label: 'Auditoría', icon: Eye }],
+};
+
+interface Toast {
+  id: number;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+export function App() {
+  const [authMode, setAuthMode] = useState<'demo' | 'google'>('demo');
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [demoUsers, setDemoUsers] = useState<DemoUser[]>([]);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [activeSection, setActiveSection] = useState('inicio');
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+  );
+
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      document.documentElement.style.colorScheme = next;
+      try {
+        localStorage.setItem('siga820-theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const loadSession = useCallback(async () => {
+    setCheckingAuth(true);
+    try {
+      const me = await apiFetch<{
+        authenticated: boolean;
+        authMode: 'demo' | 'google';
+        user: AuthUser | null;
+      }>('/api/auth/me');
+      setAuthMode(me.authMode);
+      setUser(me.authenticated ? me.user : null);
+
+      if (me.authMode === 'demo') {
+        const dRes = await apiFetch<{ users: DemoUser[] }>('/api/auth/demo-users').catch(() => ({
+          users: [] as DemoUser[],
+        }));
+        setDemoUsers(dRes.users ?? []);
+      }
+    } catch {
+      setUser(null);
+    } finally {
+      setCheckingAuth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSession();
+  }, [loadSession]);
+
+  const handleDemoLogin = async (email: string) => {
+    const res = await apiFetch<{ user: AuthUser }>('/api/auth/demo-login', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    setUser(res.user);
+    setActiveSection('inicio');
+    notify(`Sesión iniciada como ${ROL_LABELS[res.user.rol]}.`, 'success');
+  };
+
+  const handleLogout = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    setUser(null);
+    setActiveSection('inicio');
+  };
+
+  if (checkingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg)]">
+        <div className="flex items-center gap-3 text-sm text-[var(--text-muted)]">
+          <RefreshCw className="h-5 w-5 animate-spin text-[var(--accent)]" />
+          Iniciando SIGA 820...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <>
+        <LoginView
+          authMode={authMode}
+          demoUsers={demoUsers}
+          onDemoLogin={handleDemoLogin}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+        <ToastStack toasts={toasts} />
+      </>
+    );
+  }
+
+  const navItems = NAV_BY_ROLE[user.rol] || NAV_BY_ROLE.ESTUDIANTE;
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      {/* Desktop Sidebar */}
+      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[var(--border)] bg-[var(--surface)] lg:flex">
+        <div className="flex items-center gap-3 border-b border-[var(--border)] px-5 py-4">
+          <img
+            src="/assets/iset820-emblem.jpg"
+            alt="ISET N° 820"
+            className="h-10 w-10 rounded-xl border border-[var(--border)] object-cover"
+          />
+          <div>
+            <p className="font-display text-lg font-bold leading-tight text-[var(--text)]">
+              SIGA 820
+            </p>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+              ISET N° 820 · Trelew
+            </p>
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-3">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  active
+                    ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'
+                }`}
+              >
+                <Icon className="h-4.5 w-4.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Quick demo role switcher */}
+        {authMode === 'demo' && demoUsers.length > 0 && (
+          <div className="border-t border-[var(--border)] p-3">
+            <p className="mb-1.5 px-2 font-mono text-[9px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+              Cambiar rol demo
+            </p>
+            <select
+              value={user.email}
+              onChange={(e) => handleDemoLogin(e.target.value)}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-medium"
+            >
+              {demoUsers.map((d) => (
+                <option key={d.email} value={d.email}>
+                  {ROL_LABELS[d.rol]} — {d.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="border-t border-[var(--border)] p-3">
+          <div className="mb-2 px-2">
+            <p className="truncate text-xs font-bold">{user.nombre}</p>
+            <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">{user.email}</p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] py-2 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+            >
+              {theme === 'dark' ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5" />}
+              {theme === 'dark' ? 'Claro' : 'Oscuro'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center justify-center rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+              aria-label="Cerrar sesión"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex min-h-screen flex-col lg:pl-64">
+        {/* Top bar */}
+        <header className="no-print siga-glass sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-[var(--border)] px-4 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/iset820-emblem.jpg"
+              alt="ISET N° 820"
+              className="h-8 w-8 rounded-lg object-cover lg:hidden"
+            />
+            <div>
+              <h1 className="font-display text-lg font-bold leading-tight text-[var(--text)]">
+                {navItems.find((n) => n.id === activeSection)?.label || 'SIGA 820'}
+              </h1>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {ROL_LABELS[user.rol]}
+                {user.readOnly ? ' · Solo lectura' : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 lg:hidden">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="rounded-lg border border-[var(--border)] p-2"
+              aria-label="Cambiar tema"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-lg border border-[var(--border)] p-2 text-rose-500"
+              aria-label="Salir"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="hidden items-center gap-2 lg:flex">
+            {authMode === 'demo' && (
+              <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                Modo Demo
+              </span>
+            )}
+            <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+              {ROL_LABELS[user.rol]}
+            </span>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12">
+          {user.rol === 'ESTUDIANTE' && (
+            <EstudianteView
+              activeSection={activeSection}
+              onSectionChange={setActiveSection}
+              notify={notify}
+            />
+          )}
+          {user.rol === 'DOCENTE' && (
+            <DocenteView activeSection={activeSection} notify={notify} />
+          )}
+          {user.rol === 'SECRETARIA' && (
+            <SecretariaView activeSection={activeSection} notify={notify} />
+          )}
+          {user.rol === 'ADMIN' && (
+            <AdminView activeSection={activeSection} notify={notify} />
+          )}
+          {user.rol === 'AUDITORIA' && <AuditoriaView notify={notify} />}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Nav (Android-friendly) */}
+      <nav className="no-print safe-bottom siga-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--border)] px-2 pt-1.5 lg:hidden">
+        {navItems.slice(0, 5).map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveSection(item.id)}
+              className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+                active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <ToastStack toasts={toasts} />
+    </div>
+  );
+}
+
+function ToastStack({ toasts }: { toasts: Toast[] }) {
+  if (toasts.length === 0) return null;
+  return (
+    <div className="no-print fixed right-4 top-16 z-50 flex w-full max-w-sm flex-col gap-2 px-4 sm:px-0">
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={`animate-fade-up flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg backdrop-blur-md ${
+            t.type === 'success'
+              ? 'border-emerald-500/35 bg-emerald-600 text-white'
+              : t.type === 'error'
+                ? 'border-rose-500/35 bg-rose-600 text-white'
+                : 'border-[var(--border)] bg-[#0F2744] text-white'
+          }`}
+        >
+          {t.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : t.type === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0" />
+          )}
+          <span>{t.message}</span>
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,663 @@
+import type { Context, Hono, MiddlewareHandler } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { z } from 'zod';
+import {
+  ALL_PERMISO_CODIGOS,
+  mergeMatrixWithOverrides,
+  type PermisoCodigo,
+  type RbacOverrideRow,
+} from '../domain/rbac';
+import {
+  getAuthMode,
+  getSessionSecret,
+  type AppVars,
+  type Env,
+  type RolUsuario,
+  type SessionPayload,
+} from './env';
+
+export const SESSION_COOKIE_NAME = 'siga820_session';
+export const OAUTH_STATE_COOKIE_NAME = 'siga820_oauth_state';
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 días
+const OAUTH_STATE_TTL_SECONDS = 60 * 10; // 10 minutos
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array | null {
+  try {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + '='.repeat(padLen);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function importHmacKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
+}
+
+export async function signHmacBase64Url(data: string, secret: string): Promise<string> {
+  const key = await importHmacKey(secret);
+  const sig = await crypto.subtle.sign('HMAC', key, textEncoder.encode(data));
+  return bytesToBase64Url(new Uint8Array(sig));
+}
+
+export function generateRandomState(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+export function parseCsvSet(raw: string | undefined, fallback: string): Set<string> {
+  const source = (raw ?? fallback).trim();
+  const out = new Set<string>();
+  for (const part of source.split(',')) {
+    const item = part.trim().toLowerCase().replace(/^@/, '');
+    if (item) out.add(item);
+  }
+  return out;
+}
+
+/**
+ * Valida estrictamente un correo electrónico verificado contra:
+ * - ALLOWED_DOMAINS (coincidencia exacta del dominio luego de '@')
+ * - ALLOWED_EMAILS (coincidencia exacta case-insensitive)
+ * Rechaza cuentas personales como @gmail.com o subdominios no autorizados.
+ */
+export function isEmailAllowed(email: string, env: Env): boolean {
+  const normalized = String(email ?? '').trim().toLowerCase();
+  if (!normalized) return false;
+
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex === normalized.length - 1) return false;
+  if (normalized.indexOf('@') !== atIndex) return false; // Múltiples '@' inválidos
+
+  const domain = normalized.slice(atIndex + 1);
+  const allowedEmails = parseCsvSet(env.ALLOWED_EMAILS, 'isfd820@chubut.edu.ar');
+  if (allowedEmails.has(normalized)) return true;
+
+  const allowedDomains = parseCsvSet(env.ALLOWED_DOMAINS, 'isettrelew.edu.ar');
+  return allowedDomains.has(domain);
+}
+
+export async function signSessionToken(
+  payload: Omit<SessionPayload, 'exp'> & { exp?: number },
+  secret: string,
+): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fullPayload: SessionPayload = {
+    userId: payload.userId,
+    email: payload.email,
+    rol: payload.rol,
+    nombre: payload.nombre,
+    exp: payload.exp ?? nowSec + SESSION_TTL_SECONDS,
+  };
+  const payloadB64 = bytesToBase64Url(textEncoder.encode(JSON.stringify(fullPayload)));
+  const sigB64 = await signHmacBase64Url(payloadB64, secret);
+  return `${payloadB64}.${sigB64}`;
+}
+
+export async function verifySessionToken(
+  token: string | undefined,
+  secret: string,
+): Promise<SessionPayload | null> {
+  if (!token) return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0 || dotIdx === token.length - 1) return null;
+  if (token.indexOf('.', dotIdx + 1) !== -1) return null;
+
+  const payloadB64 = token.slice(0, dotIdx);
+  const sigB64 = token.slice(dotIdx + 1);
+
+  const providedSig = base64UrlToBytes(sigB64);
+  if (!providedSig) return null;
+
+  const expectedSigB64 = await signHmacBase64Url(payloadB64, secret);
+  const expectedSig = base64UrlToBytes(expectedSigB64);
+  if (!expectedSig || !timingSafeEqual(providedSig, expectedSig)) {
+    return null;
+  }
+
+  const payloadBytes = base64UrlToBytes(payloadB64);
+  if (!payloadBytes) return null;
+
+  try {
+    const parsed = JSON.parse(textDecoder.decode(payloadBytes)) as Partial<SessionPayload>;
+    if (
+      typeof parsed.userId !== 'number' ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.rol !== 'string' ||
+      typeof parsed.nombre !== 'string' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (parsed.exp <= nowSec) return null;
+
+    const validRoles: RolUsuario[] = ['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA'];
+    if (!validRoles.includes(parsed.rol as RolUsuario)) return null;
+
+    return {
+      userId: parsed.userId,
+      email: parsed.email,
+      rol: parsed.rol as RolUsuario,
+      nombre: parsed.nombre,
+      exp: parsed.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isHttpsRequest(c: Context<{ Bindings: Env; Variables: AppVars }>): boolean {
+  const forwarded = c.req.header('x-forwarded-proto');
+  if (forwarded) return forwarded.split(',')[0].trim().toLowerCase() === 'https';
+  try {
+    return new URL(c.req.url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export async function issueSessionCookie(
+  c: Context<{ Bindings: Env; Variables: AppVars }>,
+  payload: Omit<SessionPayload, 'exp'>,
+): Promise<string> {
+  const secret = getSessionSecret(c.env);
+  const token = await signSessionToken(payload, secret);
+  setCookie(c, SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: isHttpsRequest(c),
+    path: '/',
+    maxAge: SESSION_TTL_SECONDS,
+  });
+  return token;
+}
+
+export function clearSessionCookie(c: Context<{ Bindings: Env; Variables: AppVars }>): void {
+  deleteCookie(c, SESSION_COOKIE_NAME, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: isHttpsRequest(c),
+  });
+}
+
+export const sessionMiddleware: MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> = async (
+  c,
+  next,
+) => {
+  const rawCookie = getCookie(c, SESSION_COOKIE_NAME);
+  if (!rawCookie) {
+    c.set('user', null);
+    await next();
+    return;
+  }
+  try {
+    const secret = getSessionSecret(c.env);
+    const payload = await verifySessionToken(rawCookie, secret);
+    c.set('user', payload);
+  } catch {
+    c.set('user', null);
+  }
+  await next();
+};
+
+export function requireAuth(): MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> {
+  return async (c, next) => {
+    const user = c.get('user');
+    if (!user) {
+      return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
+    }
+    await next();
+  };
+}
+
+export function requireRoles(
+  roles: RolUsuario[],
+): MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> {
+  const allowed = new Set(roles);
+  return async (c, next) => {
+    const user = c.get('user');
+    if (!user) {
+      return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
+    }
+    if (user.rol === 'AUDITORIA' && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      return c.json(
+        { error: 'El rol AUDITORIA es estrictamente de solo lectura.' },
+        403,
+      );
+    }
+    if (!allowed.has(user.rol)) {
+      return c.json(
+        { error: 'Permisos insuficientes para realizar esta operación.' },
+        403,
+      );
+    }
+    await next();
+  };
+}
+
+export async function ensureRbacTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS rbac_rol_permisos (
+        rol TEXT NOT NULL CHECK (rol IN ('ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA')),
+        permiso TEXT NOT NULL,
+        habilitado INTEGER NOT NULL CHECK (habilitado IN (0, 1)),
+        updated_by INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (rol, permiso)
+      )`,
+    )
+    .run();
+}
+
+export async function getEffectivePermissionsForRole(
+  db: D1Database,
+  rol: RolUsuario,
+): Promise<Set<PermisoCodigo>> {
+  await ensureRbacTable(db);
+  const { results } = await db
+    .prepare(`SELECT rol, permiso, habilitado FROM rbac_rol_permisos WHERE rol = ?`)
+    .bind(rol)
+    .all<RbacOverrideRow>();
+  const matrix = mergeMatrixWithOverrides(results ?? []);
+  const granted = new Set<PermisoCodigo>();
+  const roleMap = matrix[rol];
+  for (const code of ALL_PERMISO_CODIGOS) {
+    if (roleMap[code]) granted.add(code);
+  }
+  return granted;
+}
+
+export function requirePermission(
+  permiso: PermisoCodigo,
+): MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> {
+  return async (c, next) => {
+    const user = c.get('user');
+    if (!user) {
+      return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
+    }
+    const effective = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    if (!effective.has(permiso)) {
+      return c.json(
+        {
+          error: `Permiso insuficiente (${permiso}). Consultá la matriz RBAC con Administración.`,
+          permisoRequerido: permiso,
+        },
+        403,
+      );
+    }
+    await next();
+  };
+}
+
+export function requireAnyPermission(
+  permisos: PermisoCodigo[],
+): MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> {
+  return async (c, next) => {
+    const user = c.get('user');
+    if (!user) {
+      return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
+    }
+    const effective = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    if (!permisos.some((p) => effective.has(p))) {
+      return c.json(
+        {
+          error: 'Permisos insuficientes para realizar esta operación.',
+          permisosRequeridos: permisos,
+        },
+        403,
+      );
+    }
+    await next();
+  };
+}
+
+export const rejectAuditoriaMutations: MiddlewareHandler<{
+  Bindings: Env;
+  Variables: AppVars;
+}> = async (c, next) => {
+  const user = c.get('user');
+  const method = c.req.method.toUpperCase();
+  if (
+    user?.rol === 'AUDITORIA' &&
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    method !== 'OPTIONS' &&
+    c.req.path !== '/api/auth/logout' &&
+    c.req.path !== '/api/auth/demo-login'
+  ) {
+    return c.json(
+      { error: 'Acceso denegado: la cuenta de AUDITORIA es estrictamente de solo lectura.' },
+      403,
+    );
+  }
+  await next();
+};
+
+interface DbUsuarioRow {
+  id: number;
+  email: string;
+  nombre: string;
+  rol: RolUsuario;
+  activo: number;
+}
+
+const demoLoginSchema = z.object({
+  email: z.string().email().max(180),
+});
+
+function resolveGoogleRedirectUri(c: Context<{ Bindings: Env; Variables: AppVars }>): string {
+  const configured = c.env.GOOGLE_REDIRECT_URI?.trim();
+  if (configured) return configured;
+  const origin = new URL(c.req.url).origin;
+  return `${origin}/api/auth/google/callback`;
+}
+
+export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>): void {
+  // GET /api/auth/me
+  app.get('/api/auth/me', async (c) => {
+    const user = c.get('user');
+    const authMode = getAuthMode(c.env);
+    if (!user) {
+      return c.json({ authenticated: false, authMode, user: null }, 200);
+    }
+    const permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, user.rol));
+    return c.json({
+      authenticated: true,
+      authMode,
+      user: {
+        id: user.userId,
+        userId: user.userId,
+        email: user.email,
+        rol: user.rol,
+        nombre: user.nombre,
+        readOnly: user.rol === 'AUDITORIA',
+        permisos,
+      },
+    });
+  });
+
+  // POST /api/auth/logout
+  app.post('/api/auth/logout', (c) => {
+    clearSessionCookie(c);
+    return c.json({ ok: true });
+  });
+
+  // GET /api/auth/demo-users (solo AUTH_MODE === 'demo')
+  app.get('/api/auth/demo-users', async (c) => {
+    if (getAuthMode(c.env) !== 'demo') {
+      return c.json({ error: 'Modo demo deshabilitado en este entorno.' }, 404);
+    }
+    const { results } = await c.env.DB.prepare(
+      `SELECT id, email, nombre, rol
+       FROM usuarios
+       WHERE activo = 1
+       ORDER BY CASE rol
+         WHEN 'ADMIN' THEN 1
+         WHEN 'SECRETARIA' THEN 2
+         WHEN 'DOCENTE' THEN 3
+         WHEN 'ESTUDIANTE' THEN 4
+         WHEN 'AUDITORIA' THEN 5
+         ELSE 6
+       END, id ASC`,
+    ).all<Pick<DbUsuarioRow, 'id' | 'email' | 'nombre' | 'rol'>>();
+
+    // Prioriza mostrar al menos un representante de cada rol (y conserva adicionales si existen)
+    const users = results ?? [];
+    return c.json({ authMode: 'demo', users });
+  });
+
+  // POST /api/auth/demo-login (solo AUTH_MODE === 'demo')
+  app.post('/api/auth/demo-login', async (c) => {
+    if (getAuthMode(c.env) !== 'demo') {
+      return c.json({ error: 'Modo demo deshabilitado en este entorno.' }, 404);
+    }
+    const body = await c.req.json().catch(() => null);
+    const parsed = demoLoginSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Correo electrónico inválido.' }, 400);
+    }
+    const email = parsed.data.email.trim().toLowerCase();
+
+    const row = await c.env.DB.prepare(
+      `SELECT id, email, nombre, rol, activo FROM usuarios WHERE LOWER(email) = ? LIMIT 1`,
+    )
+      .bind(email)
+      .first<DbUsuarioRow>();
+
+    if (!row || !row.activo) {
+      return c.json({ error: 'Usuario demo no encontrado o inactivo.' }, 404);
+    }
+
+    if (!isEmailAllowed(row.email, c.env)) {
+      return c.json(
+        { error: 'El dominio o correo electrónico no está autorizado por la política institucional.' },
+        403,
+      );
+    }
+
+    await issueSessionCookie(c, {
+      userId: row.id,
+      email: row.email,
+      rol: row.rol,
+      nombre: row.nombre,
+    });
+
+    return c.json({
+      ok: true,
+      user: {
+        id: row.id,
+        userId: row.id,
+        email: row.email,
+        rol: row.rol,
+        nombre: row.nombre,
+        readOnly: row.rol === 'AUDITORIA',
+      },
+    });
+  });
+
+  // GET /api/auth/google/start
+  app.get('/api/auth/google/start', (c) => {
+    const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
+    if (!clientId) {
+      return c.json(
+        {
+          error:
+            'Google OAuth no está configurado (falta GOOGLE_CLIENT_ID). Usá modo demo o configurá las credenciales.',
+        },
+        503,
+      );
+    }
+
+    const state = generateRandomState();
+    setCookie(c, OAUTH_STATE_COOKIE_NAME, state, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: isHttpsRequest(c),
+      path: '/',
+      maxAge: OAUTH_STATE_TTL_SECONDS,
+    });
+
+    const redirectUri = resolveGoogleRedirectUri(c);
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      // Obliga a Chrome/Android a mostrar selector de cuentas (evita conflicto con @gmail.com personal)
+      prompt: 'select_account',
+      access_type: 'online',
+      include_granted_scopes: 'true',
+    });
+
+    return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
+  });
+
+  // GET /api/auth/google/callback
+  app.get('/api/auth/google/callback', async (c) => {
+    const errorParam = c.req.query('error');
+    if (errorParam) {
+      return c.redirect(`/?authError=${encodeURIComponent(errorParam)}`, 302);
+    }
+
+    const code = c.req.query('code');
+    const state = c.req.query('state');
+    const storedState = getCookie(c, OAUTH_STATE_COOKIE_NAME);
+
+    deleteCookie(c, OAUTH_STATE_COOKIE_NAME, { path: '/' });
+
+    if (!code || !state || !storedState) {
+      return c.json({ error: 'Estado OAuth inválido o ausente.' }, 400);
+    }
+
+    const stateBytes = textEncoder.encode(state);
+    const storedBytes = textEncoder.encode(storedState);
+    if (!timingSafeEqual(stateBytes, storedBytes)) {
+      return c.json({ error: 'Verificación CSRF de OAuth fallida.' }, 403);
+    }
+
+    const clientId = c.env.GOOGLE_CLIENT_ID?.trim();
+    const clientSecret = c.env.GOOGLE_CLIENT_SECRET?.trim();
+    if (!clientId || !clientSecret) {
+      return c.json({ error: 'Credenciales de Google OAuth no configuradas.' }, 503);
+    }
+
+    const redirectUri = resolveGoogleRedirectUri(c);
+
+    // 1) Intercambiar code por access_token
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+    });
+
+    if (!tokenRes.ok) {
+      return c.json({ error: 'No se pudo completar el intercambio OAuth con Google.' }, 502);
+    }
+
+    const tokenData = (await tokenRes.json().catch(() => null)) as {
+      access_token?: string;
+    } | null;
+
+    if (!tokenData?.access_token) {
+      return c.json({ error: 'Respuesta de token OAuth sin access_token.' }, 502);
+    }
+
+    // 2) Leer userinfo verificado de Google
+    const userInfoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+
+    if (!userInfoRes.ok) {
+      return c.json({ error: 'No se pudo obtener el perfil de usuario desde Google.' }, 502);
+    }
+
+    const profile = (await userInfoRes.json().catch(() => null)) as {
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+    } | null;
+
+    if (!profile?.email || !profile.email_verified) {
+      return c.json(
+        { error: 'La cuenta de Google no posee un correo electrónico verificado.' },
+        403,
+      );
+    }
+
+    const email = profile.email.trim().toLowerCase();
+    if (!isEmailAllowed(email, c.env)) {
+      return c.json(
+        {
+          error:
+            'Cuenta no autorizada. Ingresá con tu correo institucional @isettrelew.edu.ar o una cuenta habilitada.',
+        },
+        403,
+      );
+    }
+
+    // 3) Cargar o registrar usuario en D1
+    let user = await c.env.DB.prepare(
+      `SELECT id, email, nombre, rol, activo FROM usuarios WHERE LOWER(email) = ? LIMIT 1`,
+    )
+      .bind(email)
+      .first<DbUsuarioRow>();
+
+    if (!user) {
+      const displayName = (profile.name?.trim() || email.split('@')[0]).slice(0, 120);
+      const defaultRole: RolUsuario =
+        email === 'isfd820@chubut.edu.ar' ? 'AUDITORIA' : 'ESTUDIANTE';
+
+      const insertRes = await c.env.DB.prepare(
+        `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, ?, 1)`,
+      )
+        .bind(email, displayName, defaultRole)
+        .run();
+
+      const insertedId = Number(insertRes.meta.last_row_id);
+      user = {
+        id: insertedId,
+        email,
+        nombre: displayName,
+        rol: defaultRole,
+        activo: 1,
+      };
+    }
+
+    if (!user.activo) {
+      return c.json({ error: 'Tu usuario se encuentra deshabilitado. Contactá a Secretaría.' }, 403);
+    }
+
+    await issueSessionCookie(c, {
+      userId: user.id,
+      email: user.email,
+      rol: user.rol,
+      nombre: user.nombre,
+    });
+
+    return c.redirect('/', 302);
+  });
+}

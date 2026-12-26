@@ -1,0 +1,298 @@
+{
+  "codigo": "Confección2020",
+  "nombre": "Tecnicatura Superior en Confección de Indumentaria y Productos Textiles",
+  "nombreCorto": "Confección y Textiles",
+  "normativa": "DCI 2019 (DGES Chubut)",
+  "anioInicio": 2020,
+  "vigente": true,
+  "estado": "VIGENTE",
+  "totalUC": 28,
+  "totalHC": 2544,
+  "totalHR": 1696,
+  "tieneParejaPedagogica": false,
+  "tieneTripleEje": false,
+  "imagenPortada": "/assets/career-textil.jpg",
+  "notaInstitucional": "Las unidades cuatrimestrales pueden alternarse entre 1° y 2° cuatrimestre según disponibilidad institucional, respetando estrictamente el régimen de correlatividades.",
+  "materias": [
+    {
+      "numero": 1,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Matemática",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 2,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Inglés I",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 3,
+      "anio": 1,
+      "regimen": "1C",
+      "campo": "FG",
+      "nombre": "Tecnologías de la Información y la Comunicación",
+      "hcSemanales": 3,
+      "hcTotales": 48,
+      "correlativas": {}
+    },
+    {
+      "numero": 4,
+      "anio": 1,
+      "regimen": "1C",
+      "campo": "FF",
+      "nombre": "Química",
+      "hcSemanales": 4,
+      "hcTotales": 64,
+      "correlativas": {}
+    },
+    {
+      "numero": 5,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Gestión de las Organizaciones",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 6,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Economía de la Empresa",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 7,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Procesos Productivos",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 8,
+      "anio": 1,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Control de Calidad",
+      "hcSemanales": 4,
+      "hcTotales": 64,
+      "correlativas": {}
+    },
+    {
+      "numero": 9,
+      "anio": 1,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Dibujo Técnico",
+      "hcSemanales": 4,
+      "hcTotales": 64,
+      "correlativas": {}
+    },
+    {
+      "numero": 10,
+      "anio": 1,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Moldería I",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 11,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Inglés II",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [2] }
+    },
+    {
+      "numero": 12,
+      "anio": 2,
+      "regimen": "1C",
+      "campo": "FF",
+      "nombre": "Gestión de Calidad, Seguridad y Ambiente",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 6, 8] }
+    },
+    {
+      "numero": 13,
+      "anio": 2,
+      "regimen": "2C",
+      "campo": "FF",
+      "nombre": "Marco Jurídico Procesos Productivos",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 7] }
+    },
+    {
+      "numero": 14,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Tec. de los Materiales y Proc. de Fab. Textil",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [4, 5, 7, 8, 10] }
+    },
+    {
+      "numero": 15,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Proc. de Prod. y Conf. Textil Industrializada",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 7, 8, 9, 10] }
+    },
+    {
+      "numero": 16,
+      "anio": 2,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Moldería II",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 7, 10] }
+    },
+    {
+      "numero": 17,
+      "anio": 2,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Corte y Confección",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [7, 10] }
+    },
+    {
+      "numero": 18,
+      "anio": 2,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Diseño I",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [3, 7, 9, 10, 16, 17] }
+    },
+    {
+      "numero": 19,
+      "anio": 2,
+      "regimen": "2C",
+      "campo": "PP",
+      "nombre": "Práctica Profesional I",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [3, 7, 8, 9, 10] }
+    },
+    {
+      "numero": 20,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Informática Apl. a la Ind. de la Confección",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [16, 17, 18], "aprobCursar": [3, 9, 10] }
+    },
+    {
+      "numero": 21,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Fibras Textiles",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [14], "aprobCursar": [4, 7, 8] }
+    },
+    {
+      "numero": 22,
+      "anio": 3,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Corte Industrial",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [15, 16], "aprobCursar": [3, 7, 8, 9, 10] }
+    },
+    {
+      "numero": 23,
+      "anio": 3,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Diseño II",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [15, 16, 17, 18], "aprobCursar": [3, 7, 9, 10] }
+    },
+    {
+      "numero": 24,
+      "anio": 3,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Proyecto Tecnológico Específico",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [12, 13, 15, 19], "aprobCursar": [3, 5, 6] }
+    },
+    {
+      "numero": 25,
+      "anio": 3,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Costura Industrial",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [15, 16, 17], "aprobCursar": [7, 8, 10] }
+    },
+    {
+      "numero": 26,
+      "anio": 3,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Geometrales",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [16, 18], "aprobCursar": [9, 10] }
+    },
+    {
+      "numero": 27,
+      "anio": 3,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Planificación y Control de la Producción Textil",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [15], "aprobCursar": [5, 6, 7, 8] }
+    },
+    {
+      "numero": 28,
+      "anio": 3,
+      "regimen": "2C",
+      "campo": "PP",
+      "nombre": "Práctica Profesional II",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "anioCompletoRegular": [2], "anioCompletoAprobado": [1] }
+    }
+  ]
+}

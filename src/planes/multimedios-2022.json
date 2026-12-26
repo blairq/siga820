@@ -1,0 +1,218 @@
+{
+  "codigo": "Multimedios2022",
+  "nombre": "Tecnicatura Superior en Producción de Multimedios",
+  "nombreCorto": "Multimedios",
+  "normativa": "DCI 2022 (DGES Chubut)",
+  "anioInicio": 2022,
+  "vigente": true,
+  "estado": "VIGENTE",
+  "totalUC": 20,
+  "totalHC": 2984,
+  "totalHR": 1989,
+  "tieneParejaPedagogica": false,
+  "tieneTripleEje": false,
+  "imagenPortada": "/assets/career-multimedios.jpg",
+  "notaInstitucional": "Plan 100% anual con 20 unidades curriculares. La UC 20 (Práctica Profesional Integral) integra 96 HC áulicas y 200 HC de práctica en campo.",
+  "materias": [
+    {
+      "numero": 1,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Política y Derecho a la Comunicación",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 2,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Psicología de la Comunicación",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 3,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Historia de los Medios y Sistemas de Comunicación",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 4,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Redacción y Lenguaje Digital",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": {}
+    },
+    {
+      "numero": 5,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Géneros Radiales y Televisivos",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 6,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Introducción a los Multimedios",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": {}
+    },
+    {
+      "numero": 7,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Realización Audiovisual",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": {}
+    },
+    {
+      "numero": 8,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Inglés Técnico",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 9,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Técnicas de Investigación en la Producción de Multimedios",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [4] }
+    },
+    {
+      "numero": 10,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Lenguaje Radiofónico",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [5] }
+    },
+    {
+      "numero": 11,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Medios Interactivos",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [6] }
+    },
+    {
+      "numero": 12,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Lenguaje, Edición y Montaje Audiovisual",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [7] }
+    },
+    {
+      "numero": 13,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Fotografía e Imagen Digital",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [7] }
+    },
+    {
+      "numero": 14,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Expresión Oral y Doblaje",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [7] }
+    },
+    {
+      "numero": 15,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Gestión y Estrategias Comunicacionales",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "aprobCursar": [1] }
+    },
+    {
+      "numero": 16,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Periodismo Digital",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [9], "aprobCursar": [4] }
+    },
+    {
+      "numero": 17,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Diseño Gráfico",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [13] }
+    },
+    {
+      "numero": 18,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Producciones Audiovisuales",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [12], "aprobCursar": [7] }
+    },
+    {
+      "numero": 19,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Marketing y Publicidad Digital",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [11] }
+    },
+    {
+      "numero": 20,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "PP",
+      "nombre": "Práctica Profesional Integral",
+      "hcSemanales": 3,
+      "hcTotales": 296,
+      "correlativas": { "reg": [11, 12, 13, 14], "aprobCursar": [7] }
+    }
+  ]
+}

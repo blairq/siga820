@@ -1,0 +1,48 @@
+# === PRIVACIDAD CRÍTICA (NUNCA subir datos reales de estudiantes) ===
+data/
+seed-data*.json
+src/db/seed-data*.json
+*.zip
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+!docs/examples/*.csv
+reporte-errores*.csv
+docs/*.zip
+docs/informe_t_cnico_funcional_siga_820.md
+.data/
+backups/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sql.gz
+*.sha256
+
+# === Virtualenv y caches locales ===
+.venv/
+.npm-cache/
+
+# === Secretos y entorno ===
+.env
+.env.*
+!.env.example
+.dev.vars
+!.dev.vars.example
+
+# === Dependencias y artefactos de build ===
+node_modules/
+dist/
+coverage/
+.wrangler/
+.vite/
+.turbo/
+
+# === Sistema operativo / editor ===
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+__pycache__/
+*.pyc

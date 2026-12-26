@@ -1,0 +1,344 @@
+{
+  "codigo": "Calidad2017",
+  "nombre": "Tecnicatura Superior en Gestión Integrada de la Calidad",
+  "nombreCorto": "Gestión de Calidad",
+  "normativa": "Res. ME N° 103/17 (21/03/2017)",
+  "anioInicio": 2017,
+  "vigente": true,
+  "estado": "VIGENTE",
+  "totalUC": 29,
+  "totalHC": 3328,
+  "totalHR": 2219,
+  "tieneParejaPedagogica": true,
+  "tieneTripleEje": false,
+  "imagenPortada": "/assets/career-calidad.jpg",
+  "notaInstitucional": "Posee pareja pedagógica (2 docentes) en UC 1 (Matemática), UC 3 (Fundamentos de la Física y de la Química) y UC 24 (Sistemas de Gestión Integrados). La UC 29 (Práctica Profesional Integral) concentra 448 HC.",
+  "materias": [
+    {
+      "numero": 1,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Matemática",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "cantidadDocentes": 2,
+      "notaAuditoria": "Pareja pedagógica (2 docentes).",
+      "correlativas": {}
+    },
+    {
+      "numero": 2,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Inglés",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 3,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Fundamentos de la Física y de la Química",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "cantidadDocentes": 2,
+      "notaAuditoria": "Pareja pedagógica (2 docentes).",
+      "correlativas": {}
+    },
+    {
+      "numero": 4,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Informática Aplicada",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 5,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Gestión de las Organizaciones",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 6,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Economía de la Empresa",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 7,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Gestión de la Producción",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 8,
+      "anio": 1,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Calidad",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 9,
+      "anio": 1,
+      "regimen": "1C",
+      "campo": "FE",
+      "nombre": "Ambiente",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 10,
+      "anio": 1,
+      "regimen": "2C",
+      "campo": "FE",
+      "nombre": "Seguridad y Riesgo",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": {}
+    },
+    {
+      "numero": 11,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FG",
+      "nombre": "Probabilidad y Estadística",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [1] }
+    },
+    {
+      "numero": 12,
+      "anio": 2,
+      "regimen": "3C",
+      "campo": "FF",
+      "nombre": "Generación y Procesamiento de la Información",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [1, 4, 8] }
+    },
+    {
+      "numero": 13,
+      "anio": 2,
+      "regimen": "4C",
+      "campo": "FF",
+      "nombre": "Planificación Estratégica",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 6, 8] }
+    },
+    {
+      "numero": 14,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Gestión de la Calidad Total",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "correlativas": { "reg": [5, 7, 8] }
+    },
+    {
+      "numero": 15,
+      "anio": 2,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Inglés Técnico",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": { "reg": [2, 8] }
+    },
+    {
+      "numero": 16,
+      "anio": 2,
+      "regimen": "3C",
+      "campo": "FE",
+      "nombre": "Gestión Ambiental",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [3, 8, 9] }
+    },
+    {
+      "numero": 17,
+      "anio": 2,
+      "regimen": "3C",
+      "campo": "FE",
+      "nombre": "Metrología",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [1, 3, 8] }
+    },
+    {
+      "numero": 18,
+      "anio": 2,
+      "regimen": "4C",
+      "campo": "FE",
+      "nombre": "Costos de la Calidad",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [1, 5, 6, 8] }
+    },
+    {
+      "numero": 19,
+      "anio": 2,
+      "regimen": "4C",
+      "campo": "FE",
+      "nombre": "Comercialización Aplicada",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": { "reg": [5, 6, 8] }
+    },
+    {
+      "numero": 20,
+      "anio": 3,
+      "regimen": "5C",
+      "campo": "FF",
+      "nombre": "Gestión de Proyectos",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [12, 13, 14, 16],
+        "aprobCursar": [1, 3, 4, 5, 6, 7, 8, 9]
+      }
+    },
+    {
+      "numero": 21,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Marco Jurídico",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [10, 14, 16],
+        "aprobCursar": [3, 5, 7, 8, 9]
+      }
+    },
+    {
+      "numero": 22,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Tecnología de los Materiales",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [10, 14, 17],
+        "aprobCursar": [1, 3, 5, 6, 7, 8]
+      }
+    },
+    {
+      "numero": 23,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FF",
+      "nombre": "Logística",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [14, 19],
+        "aprobCursar": [5, 6, 7, 8]
+      }
+    },
+    {
+      "numero": 24,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Sistemas de Gestión Integrados",
+      "hcSemanales": 6,
+      "hcTotales": 192,
+      "cantidadDocentes": 2,
+      "notaAuditoria": "Pareja pedagógica (2 docentes).",
+      "correlativas": {
+        "reg": [10, 13, 14, 16],
+        "aprobCursar": [1, 4, 8]
+      }
+    },
+    {
+      "numero": 25,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Estadística Aplicada",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [11, 12],
+        "aprobCursar": [3, 5, 7, 8, 9]
+      }
+    },
+    {
+      "numero": 26,
+      "anio": 3,
+      "regimen": "6C",
+      "campo": "FE",
+      "nombre": "Auditoría",
+      "hcSemanales": 6,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [9, 10, 14, 16],
+        "aprobCursar": [3, 5, 7, 8, 9]
+      }
+    },
+    {
+      "numero": 27,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Calidad en Laboratorios",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [9, 10, 11, 14, 17, 20],
+        "aprobCursar": [5, 6, 7, 8]
+      }
+    },
+    {
+      "numero": 28,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "FE",
+      "nombre": "Calidad en Administración Pública",
+      "hcSemanales": 3,
+      "hcTotales": 96,
+      "correlativas": {
+        "reg": [12, 13, 14, 20],
+        "aprobCursar": [1, 4, 5, 6, 7, 8]
+      }
+    },
+    {
+      "numero": 29,
+      "anio": 3,
+      "regimen": "ANUAL",
+      "campo": "PP",
+      "nombre": "Práctica Profesional Integral",
+      "hcSemanales": 10,
+      "hcTotales": 448,
+      "correlativas": {
+        "reg": [10, 12, 13, 14, 16],
+        "aprobCursar": [1, 3, 4, 5, 6, 7, 8, 9]
+      }
+    }
+  ]
+}

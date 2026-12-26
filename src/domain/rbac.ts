@@ -1,0 +1,489 @@
+/**
+ * Catálogo y motor RBAC (Control de Acceso Basado en Roles) — SIGA 820.
+ * 100% puro TypeScript: sin imports de Node.js ni dependencias externas.
+ */
+
+export type RolRBAC = 'ESTUDIANTE' | 'DOCENTE' | 'SECRETARIA' | 'ADMIN' | 'AUDITORIA';
+
+export type CategoriaPermiso =
+  | 'academico'
+  | 'inscripciones'
+  | 'docencia'
+  | 'documentos'
+  | 'institucional'
+  | 'admin';
+
+export type NivelRiesgo = 'read' | 'write' | 'critical';
+
+export type PermisoCodigo =
+  // Académico (4)
+  | 'trayectoria:ver_propia'
+  | 'trayectoria:ver_todos'
+  | 'planes:ver'
+  | 'constancia:emitir'
+  // Inscripciones (4)
+  | 'cursadas:inscribir'
+  | 'finales:inscribir'
+  | 'inscripciones:excepcion'
+  | 'ventanas:gestionar'
+  // Docencia (4)
+  | 'catedras:ver'
+  | 'docente_privacidad:editar'
+  | 'calificaciones:cargar'
+  | 'docentes_contacto:ver_completo'
+  // Documentos (3)
+  | 'documentos:subir'
+  | 'documentos:ver_todos'
+  | 'documentos:validar'
+  // Institucional (4)
+  | 'estudiantes:gestionar'
+  | 'mesas:gestionar'
+  | 'estadisticas:ver'
+  | 'auditoria:ver'
+  // Administración & Seguridad (4)
+  | 'usuarios:gestionar'
+  | 'catedras:administrar'
+  | 'sistema:seed_y_backup'
+  | 'rbac:gestionar';
+
+export interface PermisoDefinicion {
+  codigo: PermisoCodigo;
+  nombre: string;
+  descripcion: string;
+  categoria: CategoriaPermiso;
+  riesgo: NivelRiesgo;
+  esMutacion: boolean;
+}
+
+export interface CategoriaMeta {
+  id: CategoriaPermiso;
+  nombre: string;
+  descripcion: string;
+}
+
+export interface RolMeta {
+  rol: RolRBAC;
+  nombre: string;
+  descripcion: string;
+  guardrail?: string;
+}
+
+export interface RbacOverrideRow {
+  rol: RolRBAC;
+  permiso: string;
+  habilitado: number | boolean;
+}
+
+export interface PermissionLockState {
+  locked: boolean;
+  forcedValue?: boolean;
+  reason?: string;
+}
+
+export const RBAC_ROLES_ORDER: readonly RolRBAC[] = [
+  'ESTUDIANTE',
+  'DOCENTE',
+  'SECRETARIA',
+  'ADMIN',
+  'AUDITORIA',
+];
+
+export const RBAC_ROLES_META: readonly RolMeta[] = [
+  {
+    rol: 'ESTUDIANTE',
+    nombre: 'Estudiante',
+    descripcion: 'Portal personal, mapa de correlatividades, inscripciones y escáner documental PDF.',
+  },
+  {
+    rol: 'DOCENTE',
+    nombre: 'Docente',
+    descripcion: 'Cátedras asignadas (incl. parejas pedagógicas), carga de notas RAM y privacidad.',
+  },
+  {
+    rol: 'SECRETARIA',
+    nombre: 'Secretaría',
+    descripcion: 'Padrón estudiantil, excepciones auditadas, ventanas, mesas, PDFs y constancias.',
+  },
+  {
+    rol: 'ADMIN',
+    nombre: 'Administrador',
+    descripcion: 'Control institucional completo, roles, seed data, respaldos y matriz RBAC.',
+    guardrail: 'Anti-lockout',
+  },
+  {
+    rol: 'AUDITORIA',
+    nombre: 'Auditoría',
+    descripcion: 'Supervisión ministerial (isfd820@chubut.edu.ar) en modo estrictamente solo lectura.',
+    guardrail: 'Solo Lectura',
+  },
+];
+
+export const RBAC_CATEGORIAS: readonly CategoriaMeta[] = [
+  {
+    id: 'academico',
+    nombre: 'Académico',
+    descripcion: 'Trayectorias, planes de estudio y constancias analíticas.',
+  },
+  {
+    id: 'inscripciones',
+    nombre: 'Inscripciones',
+    descripcion: 'Cursadas, mesas de final, ventanas y excepciones normativas.',
+  },
+  {
+    id: 'docencia',
+    nombre: 'Docencia & Notas',
+    descripcion: 'Cátedras, parejas pedagógicas, privacidad y calificaciones append-only.',
+  },
+  {
+    id: 'documentos',
+    nombre: 'Legajo & PDFs',
+    descripcion: 'Digitalización móvil Art. 12 RAM y validación de Secretaría.',
+  },
+  {
+    id: 'institucional',
+    nombre: 'Institucional',
+    descripcion: 'Padrón, mesas de examen, estadísticas y bitácora inmutable.',
+  },
+  {
+    id: 'admin',
+    nombre: 'Administración & Seguridad',
+    descripcion: 'Gestión de usuarios, cátedras, seed data, backups y matriz RBAC.',
+  },
+];
+
+export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
+  // Académico
+  {
+    codigo: 'trayectoria:ver_propia',
+    nombre: 'Ver trayectoria propia',
+    descripcion: 'Consultar avance, correlatividades y promedio de su propio legajo.',
+    categoria: 'academico',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'trayectoria:ver_todos',
+    nombre: 'Ver todos los legajos',
+    descripcion: 'Acceder a la trayectoria y notas de cualquier estudiante.',
+    categoria: 'academico',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'planes:ver',
+    nombre: 'Explorar planes DCI',
+    descripcion: 'Consultar planes vigentes (5) e históricos en archivo (4).',
+    categoria: 'academico',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'constancia:emitir',
+    nombre: 'Emitir constancias',
+    descripcion: 'Generar Constancia de Materias Aprobadas (oficial o provisoria con QR).',
+    categoria: 'academico',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+
+  // Inscripciones
+  {
+    codigo: 'cursadas:inscribir',
+    nombre: 'Inscribir a cursadas',
+    descripcion: 'Registrar inscripciones a materias validando correlatividades y ventana.',
+    categoria: 'inscripciones',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'finales:inscribir',
+    nombre: 'Inscribir a finales',
+    descripcion: 'Anotar estudiantes en mesas de examen final (incluye triple eje).',
+    categoria: 'inscripciones',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'inscripciones:excepcion',
+    nombre: 'Inscribir por excepción',
+    descripcion: 'Saltear correlatividades o ventanas con motivo obligatorio auditado.',
+    categoria: 'inscripciones',
+    riesgo: 'critical',
+    esMutacion: true,
+  },
+  {
+    codigo: 'ventanas:gestionar',
+    nombre: 'Abrir/cerrar ventanas',
+    descripcion: 'Crear y habilitar períodos de inscripción (nov–feb / jun–ago).',
+    categoria: 'inscripciones',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+
+  // Docencia
+  {
+    codigo: 'catedras:ver',
+    nombre: 'Ver cátedras y alumnos',
+    descripcion: 'Listar cátedras asignadas y nómina de estudiantes con historial.',
+    categoria: 'docencia',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'docente_privacidad:editar',
+    nombre: 'Editar privacidad docente',
+    descripcion: 'Configurar qué datos de contacto se exponen a los estudiantes.',
+    categoria: 'docencia',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'calificaciones:cargar',
+    nombre: 'Cargar calificaciones RAM',
+    descripcion: 'Agregar intentos inmutables (append-only) validados por el RAM.',
+    categoria: 'docencia',
+    riesgo: 'critical',
+    esMutacion: true,
+  },
+  {
+    codigo: 'docentes_contacto:ver_completo',
+    nombre: 'Ver contacto docente completo',
+    descripcion: 'Omitir filtros opt-in de privacidad docente por fines institucionales.',
+    categoria: 'docencia',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+
+  // Documentos
+  {
+    codigo: 'documentos:subir',
+    nombre: 'Subir PDFs al legajo',
+    descripcion: 'Digitalizar con cámara o subir documentación Art. 12 en PDF.',
+    categoria: 'documentos',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'documentos:ver_todos',
+    nombre: 'Ver cola de documentos',
+    descripcion: 'Listar y visualizar PDFs enviados por todos los estudiantes.',
+    categoria: 'documentos',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'documentos:validar',
+    nombre: 'Aprobar/rechazar PDFs',
+    descripcion: 'Dictaminar sobre documentación del legajo con observación auditada.',
+    categoria: 'documentos',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+
+  // Institucional
+  {
+    codigo: 'estudiantes:gestionar',
+    nombre: 'Alta y padrón estudiantil',
+    descripcion: 'Buscar en el padrón completo y dar de alta nuevos legajos.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'mesas:gestionar',
+    nombre: 'Gestionar mesas de final',
+    descripcion: 'Crear y administrar llamados, fechas y tribunales de examen.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'estadisticas:ver',
+    nombre: 'Ver estadísticas',
+    descripcion: 'Consultar indicadores de matrícula por carrera, cohorte y condición.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'auditoria:ver',
+    nombre: 'Ver bitácora de auditoría',
+    descripcion: 'Inspeccionar el registro inmutable de eventos sensibles del sistema.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+
+  // Administración & Seguridad
+  {
+    codigo: 'usuarios:gestionar',
+    nombre: 'Gestionar usuarios y roles',
+    descripcion: 'Cambiar roles asignados y activar o desactivar cuentas institucionales.',
+    categoria: 'admin',
+    riesgo: 'critical',
+    esMutacion: true,
+  },
+  {
+    codigo: 'catedras:administrar',
+    nombre: 'Administrar cátedras',
+    descripcion: 'Crear comisiones y asignar titulares o parejas pedagógicas.',
+    categoria: 'admin',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'sistema:seed_y_backup',
+    nombre: 'Carga Seed Data y Backups',
+    descripcion: 'Importar seed JSON (dry-run/apply) y descargar respaldos completos.',
+    categoria: 'admin',
+    riesgo: 'critical',
+    esMutacion: true,
+  },
+  {
+    codigo: 'rbac:gestionar',
+    nombre: 'Administrar matriz RBAC',
+    descripcion: 'Modificar permisos asignados a cada rol en tiempo real.',
+    categoria: 'admin',
+    riesgo: 'critical',
+    esMutacion: true,
+  },
+];
+
+export const PERMISO_BY_CODIGO: ReadonlyMap<PermisoCodigo, PermisoDefinicion> = new Map(
+  RBAC_PERMISOS.map((p) => [p.codigo, p]),
+);
+
+export const ALL_PERMISO_CODIGOS: readonly PermisoCodigo[] = RBAC_PERMISOS.map((p) => p.codigo);
+
+export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly PermisoCodigo[]>> = {
+  ESTUDIANTE: [
+    'trayectoria:ver_propia',
+    'planes:ver',
+    'constancia:emitir',
+    'cursadas:inscribir',
+    'finales:inscribir',
+    'documentos:subir',
+  ],
+  DOCENTE: [
+    'planes:ver',
+    'catedras:ver',
+    'docente_privacidad:editar',
+    'calificaciones:cargar',
+  ],
+  SECRETARIA: [
+    'trayectoria:ver_todos',
+    'planes:ver',
+    'constancia:emitir',
+    'cursadas:inscribir',
+    'finales:inscribir',
+    'inscripciones:excepcion',
+    'ventanas:gestionar',
+    'catedras:ver',
+    'calificaciones:cargar',
+    'docentes_contacto:ver_completo',
+    'documentos:subir',
+    'documentos:ver_todos',
+    'documentos:validar',
+    'estudiantes:gestionar',
+    'mesas:gestionar',
+    'estadisticas:ver',
+    'auditoria:ver',
+  ],
+  ADMIN: ALL_PERMISO_CODIGOS,
+  AUDITORIA: [
+    'trayectoria:ver_todos',
+    'planes:ver',
+    'constancia:emitir',
+    'catedras:ver',
+    'docentes_contacto:ver_completo',
+    'documentos:ver_todos',
+    'estadisticas:ver',
+    'auditoria:ver',
+  ],
+};
+
+/**
+ * Permisos protegidos que ADMIN no puede revocarse a sí mismo (evita lockout).
+ */
+export const ADMIN_LOCKED_PERMISSIONS: ReadonlySet<PermisoCodigo> = new Set([
+  'rbac:gestionar',
+  'usuarios:gestionar',
+]);
+
+export function getPermissionLockState(
+  rol: RolRBAC,
+  permiso: PermisoCodigo,
+): PermissionLockState {
+  const def = PERMISO_BY_CODIGO.get(permiso);
+  if (!def) {
+    return { locked: true, forcedValue: false, reason: 'Permiso desconocido.' };
+  }
+  if (rol === 'ADMIN' && ADMIN_LOCKED_PERMISSIONS.has(permiso)) {
+    return {
+      locked: true,
+      forcedValue: true,
+      reason: 'Protegido para evitar bloqueo total del administrador (anti-lockout).',
+    };
+  }
+  if (rol === 'AUDITORIA' && def.esMutacion) {
+    return {
+      locked: true,
+      forcedValue: false,
+      reason: 'Auditoría ministerial es estrictamente de solo lectura.',
+    };
+  }
+  return { locked: false };
+}
+
+export function buildDefaultMatrix(): Record<RolRBAC, Record<PermisoCodigo, boolean>> {
+  const matrix = {} as Record<RolRBAC, Record<PermisoCodigo, boolean>>;
+  for (const rol of RBAC_ROLES_ORDER) {
+    const defaults = new Set<PermisoCodigo>(DEFAULT_ROLE_PERMISSIONS[rol]);
+    const row = {} as Record<PermisoCodigo, boolean>;
+    for (const p of ALL_PERMISO_CODIGOS) {
+      row[p] = defaults.has(p);
+    }
+    matrix[rol] = row;
+  }
+  return matrix;
+}
+
+export function mergeMatrixWithOverrides(
+  overrides: readonly RbacOverrideRow[],
+): Record<RolRBAC, Record<PermisoCodigo, boolean>> {
+  const matrix = buildDefaultMatrix();
+
+  for (const ov of overrides) {
+    if (!(ov.rol in matrix)) continue;
+    const perm = ov.permiso as PermisoCodigo;
+    if (!PERMISO_BY_CODIGO.has(perm)) continue;
+    const lock = getPermissionLockState(ov.rol, perm);
+    if (lock.locked) continue;
+    matrix[ov.rol][perm] = ov.habilitado === 1 || ov.habilitado === true;
+  }
+
+  // Re-asegurar guardrails invariables siempre
+  for (const rol of RBAC_ROLES_ORDER) {
+    for (const perm of ALL_PERMISO_CODIGOS) {
+      const lock = getPermissionLockState(rol, perm);
+      if (lock.locked && lock.forcedValue !== undefined) {
+        matrix[rol][perm] = lock.forcedValue;
+      }
+    }
+  }
+
+  return matrix;
+}
+
+export function buildLockMap(): Record<RolRBAC, Partial<Record<PermisoCodigo, PermissionLockState>>> {
+  const locks = {} as Record<RolRBAC, Partial<Record<PermisoCodigo, PermissionLockState>>>;
+  for (const rol of RBAC_ROLES_ORDER) {
+    const row: Partial<Record<PermisoCodigo, PermissionLockState>> = {};
+    for (const perm of ALL_PERMISO_CODIGOS) {
+      const st = getPermissionLockState(rol, perm);
+      if (st.locked) row[perm] = st;
+    }
+    locks[rol] = row;
+  }
+  return locks;
+}

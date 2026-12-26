@@ -1,0 +1,36 @@
+name = "siga820"
+main = "src/worker/index.ts"
+compatibility_date = "2025-05-01"
+
+# Worker 100% Web Standards puro (SIN nodejs_compat, SIN ORM, SIN Node.js en producción)
+
+[assets]
+directory = "./dist/client"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Base de datos SQLite en Cloudflare D1 (capa gratuita $0 sin tarjeta)
+[[d1_databases]]
+binding = "DB"
+database_name = "siga820-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "src/db/migrations"
+
+# Opcional: si activás R2 podés descomentar este bloque para guardar PDFs grandes
+# [[r2_buckets]]
+# binding = "DOCS_BUCKET"
+# bucket_name = "siga820-documentos"
+
+[vars]
+AUTH_MODE = "demo"
+ALLOWED_DOMAINS = "isettrelew.edu.ar"
+ALLOWED_EMAILS = "isfd820@chubut.edu.ar"
+APP_NAME = "SIGA 820"
+INSTITUTION_NAME = "Instituto Superior de Educación Tecnológica N° 820"
+INSTITUTION_CITY = "Trelew, Chubut"
+# Secrets (configurar con `wrangler secret put`):
+# SESSION_SECRET
+# GOOGLE_CLIENT_ID
+# GOOGLE_CLIENT_SECRET
+# GOOGLE_REDIRECT_URI

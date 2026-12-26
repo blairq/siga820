@@ -1,0 +1,647 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Users,
+  Shield,
+  Save,
+  History,
+  PlusCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Mail,
+  Phone,
+  Clock,
+  RefreshCw,
+} from 'lucide-react';
+import { apiFetch, CalificacionHistorial, formatDateAR, formatDni } from '../lib/api';
+
+interface DocentePerfil {
+  id: number;
+  apellido: string;
+  nombre: string;
+  tituloHabilitante: string | null;
+  emailContacto: string | null;
+  telefono: string | null;
+  classroomCode: string | null;
+  horarioConsulta: string | null;
+  mostrarEmail: boolean;
+  mostrarTelefono: boolean;
+  mostrarClassroom: boolean;
+  mostrarHorario: boolean;
+}
+
+interface CatedraDocente {
+  id: number;
+  planId: number;
+  planCodigo: string;
+  planNombre: string;
+  materiaId: number;
+  materiaNumero: number;
+  materiaNombre: string;
+  anio: number;
+  regimen: string;
+  cicloLectivo: number;
+  comision: string;
+  horario: string | null;
+  aula: string | null;
+  parejaPedagogica: boolean;
+  docentes?: Array<{ nombreCompleto: string; rolEnCatedra: string }>;
+}
+
+interface AlumnoCatedra {
+  estudianteId: number;
+  dni: string;
+  apellido: string;
+  nombre: string;
+  nombreCompleto: string;
+  estado: string;
+  notaFinal: number | null;
+  historial: CalificacionHistorial[];
+}
+
+interface Props {
+  activeSection: string;
+  notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const CONDICIONES = [
+  'Promocionada',
+  'Cursada',
+  'Final',
+  'Libre',
+  'Equivalencia',
+  'Desaprobada',
+  'Ausente',
+] as const;
+
+export function DocenteView({ activeSection, notify }: Props) {
+  const [perfil, setPerfil] = useState<DocentePerfil | null>(null);
+  const [catedras, setCatedras] = useState<CatedraDocente[]>([]);
+  const [selectedCat, setSelectedCat] = useState<CatedraDocente | null>(null);
+  const [alumnos, setAlumnos] = useState<AlumnoCatedra[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingPriv, setSavingPriv] = useState(false);
+
+  // Grade entry modal state
+  const [gradeTarget, setGradeTarget] = useState<AlumnoCatedra | null>(null);
+  const [condicion, setCondicion] = useState<string>('Promocionada');
+  const [nota, setNota] = useState<string>('8');
+  const [fecha, setFecha] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [resolucion, setResolucion] = useState<string>('');
+  const [savingGrade, setSavingGrade] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<AlumnoCatedra | null>(null);
+
+  const loadCatedras = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ docente: DocentePerfil | null; catedras: CatedraDocente[] }>(
+        '/api/docente/catedras',
+      );
+      setPerfil(res.docente);
+      setCatedras(res.catedras);
+      if (res.catedras.length > 0 && !selectedCat) {
+        setSelectedCat(res.catedras[0]);
+      }
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Error cargando cátedras', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [notify, selectedCat]);
+
+  useEffect(() => {
+    loadCatedras();
+  }, [loadCatedras]);
+
+  const loadAlumnos = useCallback(
+    async (catedraId: number) => {
+      try {
+        const res = await apiFetch<{ alumnos: AlumnoCatedra[] }>(
+          `/api/docente/catedras/${catedraId}/alumnos`,
+        );
+        setAlumnos(res.alumnos);
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'Error cargando alumnos', 'error');
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    if (selectedCat) loadAlumnos(selectedCat.id);
+  }, [selectedCat, loadAlumnos]);
+
+  const handleSavePrivacy = async () => {
+    if (!perfil) return;
+    setSavingPriv(true);
+    try {
+      await apiFetch('/api/docente/perfil-privacidad', {
+        method: 'PUT',
+        body: JSON.stringify({
+          emailContacto: perfil.emailContacto,
+          telefono: perfil.telefono,
+          classroomCode: perfil.classroomCode,
+          horarioConsulta: perfil.horarioConsulta,
+          mostrarEmail: perfil.mostrarEmail,
+          mostrarTelefono: perfil.mostrarTelefono,
+          mostrarClassroom: perfil.mostrarClassroom,
+          mostrarHorario: perfil.mostrarHorario,
+        }),
+      });
+      notify('Preferencias de privacidad guardadas (filtradas en el servidor).', 'success');
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Error guardando privacidad', 'error');
+    } finally {
+      setSavingPriv(false);
+    }
+  };
+
+  // Client-side RAM rule preview
+  const ramWarning = (() => {
+    const n = nota === '' ? null : Number(nota);
+    if (condicion === 'Ausente' && n !== null) return 'Ausente no puede llevar nota numérica.';
+    if (condicion === 'Promocionada' && (n === null || n < 7 || n > 10 || !Number.isInteger(n))) {
+      return 'Promocionada requiere nota entera entre 7 y 10 (RAM).';
+    }
+    if ((condicion === 'Final' || condicion === 'Libre') && (n === null || n < 4 || n > 10 || !Number.isInteger(n))) {
+      return `${condicion} aprobado requiere nota entera entre 4 y 10.`;
+    }
+    if (condicion === 'Desaprobada' && n !== null && (n < 1 || n > 3 || !Number.isInteger(n))) {
+      return 'Desaprobada solo admite nota 1, 2 o 3 (o vacía).';
+    }
+    return null;
+  })();
+
+  const handleSaveGrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gradeTarget || !selectedCat) return;
+    setSavingGrade(true);
+    try {
+      const instancia =
+        condicion === 'Equivalencia'
+          ? 'EQUIVALENCIA'
+          : condicion === 'Libre'
+            ? 'LIBRE'
+            : condicion === 'Final'
+              ? 'FINAL'
+              : 'CURSADA';
+      await apiFetch('/api/calificaciones', {
+        method: 'POST',
+        body: JSON.stringify({
+          estudianteId: gradeTarget.estudianteId,
+          catedraId: selectedCat.id,
+          planId: selectedCat.planId,
+          materiaId: selectedCat.materiaId,
+          instancia,
+          condicion,
+          ausente: condicion === 'Ausente',
+          nota: condicion === 'Ausente' || nota === '' ? null : Number(nota),
+          fecha,
+          resolucionEquivalencia: condicion === 'Equivalencia' ? resolucion || null : null,
+        }),
+      });
+      notify('Calificación agregada al historial inmutable (append-only).', 'success');
+      setGradeTarget(null);
+      await loadAlumnos(selectedCat.id);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'No se pudo cargar la calificación', 'error');
+    } finally {
+      setSavingGrade(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center">
+        <RefreshCw className="h-6 w-6 animate-spin text-[var(--accent)]" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 animate-fade-up">
+      {/* === MIS CÁTEDRAS === */}
+      {activeSection !== 'privacidad' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {catedras.map((cat) => {
+              const active = selectedCat?.id === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedCat(cat)}
+                  className={`siga-card p-4 text-left transition hover:-translate-y-0.5 ${
+                    active ? 'border-[#0D9488] ring-2 ring-[#0D9488]/25' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
+                      {cat.planCodigo} · UC {cat.materiaNumero}
+                    </span>
+                    {cat.parejaPedagogica && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                        <Users className="h-3 w-3" /> Pareja Pedagógica
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="mt-2 font-display text-base font-bold leading-snug text-[var(--text)]">
+                    {cat.materiaNombre}
+                  </h3>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    {cat.anio}° año · Comisión {cat.comision} · {cat.cicloLectivo}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    {cat.horario || 'Horario a confirmar'} · Aula {cat.aula || '—'}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedCat && (
+            <div className="siga-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+                <div>
+                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
+                    Planilla de Calificaciones · Historial Append-Only
+                  </p>
+                  <h3 className="font-display text-xl font-bold text-[var(--text)]">
+                    {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
+                  <BookOpen className="h-3.5 w-3.5" /> {alumnos.length} estudiantes
+                </span>
+              </div>
+
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                      <th className="py-2 pr-3">Estudiante</th>
+                      <th className="py-2 pr-3">DNI</th>
+                      <th className="py-2 pr-3">Estado</th>
+                      <th className="py-2 pr-3 text-center">Nota</th>
+                      <th className="py-2 pr-3 text-center">Intentos</th>
+                      <th className="py-2 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {alumnos.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
+                          No hay estudiantes registrados en esta cátedra.
+                        </td>
+                      </tr>
+                    ) : (
+                      alumnos.map((a) => (
+                        <tr key={a.estudianteId} className="border-b border-[var(--border)]/60">
+                          <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
+                            {a.apellido}, {a.nombre}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">
+                            {formatDni(a.dni)}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                a.estado === 'APROBADA'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : a.estado === 'REGULAR'
+                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                    : a.estado === 'DESAPROBADA'
+                                      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {a.estado}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 text-center font-mono font-bold">
+                            {a.notaFinal ?? '—'}
+                          </td>
+                          <td className="py-2.5 pr-3 text-center font-mono text-[var(--text-muted)]">
+                            {a.historial.length}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setHistoryTarget(a)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
+                              >
+                                <History className="h-3 w-3" /> Historial
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setGradeTarget(a);
+                                  setCondicion('Promocionada');
+                                  setNota('8');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                              >
+                                <PlusCircle className="h-3 w-3" /> Cargar nota
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* === MI PRIVACIDAD === */}
+      {activeSection === 'privacidad' && perfil && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="siga-card space-y-5 p-6 lg:col-span-7">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0D9488]/12 text-[var(--accent)]">
+                <Shield className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-xl font-bold">Privacidad de Datos de Contacto</h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Los campos desactivados se eliminan en el backend antes de responder al estudiante.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {[
+                {
+                  label: 'Correo institucional / contacto',
+                  valueKey: 'emailContacto' as const,
+                  flagKey: 'mostrarEmail' as const,
+                  placeholder: 'docente@isettrelew.edu.ar',
+                },
+                {
+                  label: 'Teléfono / WhatsApp laboral',
+                  valueKey: 'telefono' as const,
+                  flagKey: 'mostrarTelefono' as const,
+                  placeholder: '+54 280 ...',
+                },
+                {
+                  label: 'Código de Google Classroom',
+                  valueKey: 'classroomCode' as const,
+                  flagKey: 'mostrarClassroom' as const,
+                  placeholder: 'abc1234',
+                },
+                {
+                  label: 'Horario de consulta',
+                  valueKey: 'horarioConsulta' as const,
+                  flagKey: 'mostrarHorario' as const,
+                  placeholder: 'Martes 18:30 a 20:00',
+                },
+              ].map((field) => {
+                const enabled = perfil[field.flagKey];
+                return (
+                  <div
+                    key={field.flagKey}
+                    className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-3.5"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <label className="text-xs font-semibold text-[var(--text)]">
+                        {field.label}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPerfil({ ...perfil, [field.flagKey]: !perfil[field.flagKey] })
+                        }
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                          enabled
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {enabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                        {enabled ? 'Visible a alumnos' : 'Oculto (privado)'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={perfil[field.valueKey] ?? ''}
+                      placeholder={field.placeholder}
+                      onChange={(e) =>
+                        setPerfil({ ...perfil, [field.valueKey]: e.target.value || null })
+                      }
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)]"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              disabled={savingPriv}
+              onClick={handleSavePrivacy}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0F2744] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#16375E] disabled:opacity-60 dark:bg-[#0D9488]"
+            >
+              <Save className="h-4 w-4" />
+              {savingPriv ? 'Guardando...' : 'Guardar preferencias'}
+            </button>
+          </div>
+
+          {/* Live student preview card */}
+          <div className="lg:col-span-5">
+            <div className="siga-card sticky top-20 p-5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                Vista previa en vivo
+              </p>
+              <h4 className="mt-1 font-display text-lg font-bold">Así te ven tus estudiantes</h4>
+              <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/70 p-4">
+                <p className="font-semibold text-[var(--text)]">
+                  {perfil.apellido}, {perfil.nombre}
+                </p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {perfil.tituloHabilitante || 'Docente ISET N° 820'}
+                </p>
+                <div className="mt-3 space-y-1.5 text-xs">
+                  {perfil.mostrarEmail && perfil.emailContacto && (
+                    <p className="flex items-center gap-2">
+                      <Mail className="h-3.5 w-3.5 text-[var(--accent)]" /> {perfil.emailContacto}
+                    </p>
+                  )}
+                  {perfil.mostrarTelefono && perfil.telefono && (
+                    <p className="flex items-center gap-2">
+                      <Phone className="h-3.5 w-3.5 text-[var(--accent)]" /> {perfil.telefono}
+                    </p>
+                  )}
+                  {perfil.mostrarClassroom && perfil.classroomCode && (
+                    <p className="font-mono text-[11px]">Classroom: {perfil.classroomCode}</p>
+                  )}
+                  {perfil.mostrarHorario && perfil.horarioConsulta && (
+                    <p className="flex items-center gap-2">
+                      <Clock className="h-3.5 w-3.5 text-[var(--accent)]" /> {perfil.horarioConsulta}
+                    </p>
+                  )}
+                  {!perfil.mostrarEmail &&
+                    !perfil.mostrarTelefono &&
+                    !perfil.mostrarClassroom &&
+                    !perfil.mostrarHorario && (
+                      <p className="italic text-[var(--text-muted)]">
+                        Ningún dato de contacto expuesto públicamente.
+                      </p>
+                    )}
+                </div>
+              </div>
+              <p className="mt-3 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                Secretaría y Admin siempre ven el contacto completo por razones institucionales.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Cargar nueva calificación (append-only) */}
+      {gradeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <form onSubmit={handleSaveGrade} className="siga-card w-full max-w-md space-y-4 p-6">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+                Nuevo registro append-only
+              </p>
+              <h3 className="font-display text-xl font-bold">
+                {gradeTarget.apellido}, {gradeTarget.nombre}
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Condición</label>
+                <select
+                  value={condicion}
+                  onChange={(e) => {
+                    setCondicion(e.target.value);
+                    if (e.target.value === 'Ausente') setNota('');
+                  }}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
+                >
+                  {CONDICIONES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Nota (1–10)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={1}
+                  disabled={condicion === 'Ausente'}
+                  value={nota}
+                  onChange={(e) => setNota(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-sm disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Fecha</label>
+              <input
+                type="date"
+                value={fecha}
+                onChange={(e) => setFecha(e.target.value)}
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
+              />
+            </div>
+
+            {condicion === 'Equivalencia' && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold">Resolución de Equivalencia</label>
+                <input
+                  type="text"
+                  placeholder="Ej. Res. Rect. N° 12/2026"
+                  value={resolucion}
+                  onChange={(e) => setResolucion(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            {ramWarning && (
+              <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-300">
+                {ramWarning}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setGradeTarget(null)}
+                className="rounded-lg border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingGrade || Boolean(ramWarning)}
+                className="rounded-lg bg-[#0D9488] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F766E] disabled:opacity-50"
+              >
+                {savingGrade ? 'Guardando...' : 'Registrar nota'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Historial append-only */}
+      {historyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="siga-card w-full max-w-lg space-y-4 p-6">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-[var(--accent)]">
+                  Historial académico inmutable
+                </p>
+                <h3 className="font-display text-lg font-bold">
+                  {historyTarget.apellido}, {historyTarget.nombre}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryTarget(null)}
+                className="rounded-lg border border-[var(--border)] px-3 py-1 text-xs font-semibold"
+              >
+                Cerrar
+              </button>
+            </div>
+            <div className="max-h-72 space-y-2 overflow-y-auto">
+              {historyTarget.historial.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--text-muted)]">Sin intentos registrados.</p>
+              ) : (
+                historyTarget.historial.map((h) => (
+                  <div
+                    key={h.id}
+                    className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold">
+                        {h.condicion} · <span className="font-mono text-[10px] text-[var(--text-muted)]">{h.instancia}</span>
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)]">{formatDateAR(h.fecha)}</p>
+                    </div>
+                    <span className="font-mono text-base font-bold text-[var(--text)]">
+                      {h.nota ?? '—'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

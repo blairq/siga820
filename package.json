@@ -1,0 +1,50 @@
+{
+  "name": "siga820",
+  "version": "1.0.0",
+  "description": "SIGA 820 — Sistema Integral de Gestión Académica para ISET N° 820 (Trelew, Chubut)",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "scripts": {
+    "dev:api": "tsx watch src/server/dev-server.ts",
+    "dev:web": "vite",
+    "build": "vite build && npm run build:worker-check",
+    "build:worker-check": "wrangler deploy --dry-run --outdir dist/worker",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/domain",
+    "test:scanner": "vitest run tests/scanner",
+    "test:api": "vitest run tests/api",
+    "test:watch": "vitest",
+    "db:migrate:local": "tsx scripts/db-cli.ts migrate",
+    "db:seed:local": "tsx scripts/db-cli.ts seed",
+    "db:reset:local": "tsx scripts/db-cli.ts reset",
+    "db:migrate:prod": "wrangler d1 migrations apply siga820-db --remote",
+    "preview": "tsx src/server/dev-server.ts --preview",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.7.10",
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250520.0",
+    "@hono/node-server": "^1.14.3",
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.0",
+    "tailwindcss": "^4.1.7",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4",
+    "wrangler": "^4.16.0"
+  }
+}
