@@ -569,10 +569,19 @@ export function registerAbmRoutes(
     if (currentUser.userId === id) {
       return c.json({ error: 'No podés eliminar tu propia cuenta.' }, 400);
     }
-    const existing = await c.env.DB.prepare(`SELECT id, email FROM usuarios WHERE id = ? LIMIT 1`)
+    const existing = await c.env.DB.prepare(`SELECT id, email, rol, activo FROM usuarios WHERE id = ? LIMIT 1`)
       .bind(id)
-      .first<{ id: number; email: string }>();
+      .first<{ id: number; email: string; rol: string; activo: number }>();
     if (!existing) return c.json({ error: 'Usuario no encontrado.' }, 404);
+
+    if (existing.rol === 'ADMIN' && existing.activo === 1) {
+      const admCount = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM usuarios WHERE rol = 'ADMIN' AND activo = 1`,
+      ).first<{ cnt: number }>();
+      if (Number(admCount?.cnt ?? 0) <= 1) {
+        return c.json({ error: 'No se puede eliminar al último administrador activo del sistema.' }, 409);
+      }
+    }
 
     await c.env.DB.prepare(`DELETE FROM usuarios WHERE id = ?`).bind(id).run();
     await writeAudit(c, {
@@ -731,6 +740,37 @@ export function registerAbmRoutes(
         .first<{ id: number; dni: string; apellido: string; nombre: string }>();
       if (!existing) return c.json({ error: 'Estudiante no encontrado.' }, 404);
 
+      // Si tiene historial académico o legajo, realizar baja lógica para preservar integridad append-only
+      const [calCnt, docCnt, inscCnt] = await Promise.all([
+        c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM calificaciones WHERE estudiante_id = ?`).bind(id).first<{ cnt: number }>(),
+        c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM documentos_estudiante WHERE estudiante_id = ?`).bind(id).first<{ cnt: number }>(),
+        c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM inscripciones_carrera WHERE estudiante_id = ?`).bind(id).first<{ cnt: number }>(),
+      ]);
+      const hasHistory =
+        Number(calCnt?.cnt ?? 0) > 0 ||
+        Number(docCnt?.cnt ?? 0) > 0 ||
+        Number(inscCnt?.cnt ?? 0) > 0;
+
+      if (hasHistory) {
+        await c.env.DB.prepare(`UPDATE estudiantes SET activo = 0 WHERE id = ?`).bind(id).run().catch(() => {});
+        await c.env.DB.prepare(
+          `UPDATE inscripciones_carrera SET estado = 'INACTIVO' WHERE estudiante_id = ? AND estado = 'REGULAR'`,
+        )
+          .bind(id)
+          .run();
+        await writeAudit(c, {
+          accion: 'BAJA_LOGICA_ESTUDIANTE',
+          entidad: 'estudiantes',
+          entidadId: id,
+          detalle: {
+            dni: existing.dni,
+            nombre: `${existing.apellido}, ${existing.nombre}`,
+            motivo: 'Historial académico preservado (baja lógica)',
+          },
+        });
+        return c.json({ ok: true, softDeleted: true });
+      }
+
       await c.env.DB.prepare(`DELETE FROM estudiantes WHERE id = ?`).bind(id).run();
       await writeAudit(c, {
         accion: 'BAJA_ESTUDIANTE',
@@ -739,7 +779,7 @@ export function registerAbmRoutes(
         detalle: { dni: existing.dni, nombre: `${existing.apellido}, ${existing.nombre}` },
       });
 
-      return c.json({ ok: true });
+      return c.json({ ok: true, softDeleted: false });
     },
   );
 
@@ -789,6 +829,16 @@ export function registerAbmRoutes(
 
   app.delete('/api/secretaria/mesas/:id', requirePermission('mesas:gestionar'), async (c) => {
     const id = Number.parseInt(c.req.param('id'), 10);
+    const [actasCnt, resCnt] = await Promise.all([
+      c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM actas_final WHERE mesa_final_id = ?`).bind(id).first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+      c.env.DB.prepare(`SELECT COUNT(*) AS cnt FROM mesa_final_resultados WHERE mesa_final_id = ?`).bind(id).first<{ cnt: number }>().catch(() => ({ cnt: 0 })),
+    ]);
+    if (Number(actasCnt?.cnt ?? 0) > 0 || Number(resCnt?.cnt ?? 0) > 0) {
+      return c.json(
+        { error: 'No se puede eliminar una mesa que ya tiene actas escaneadas o resultados registrados.' },
+        409,
+      );
+    }
     await c.env.DB.prepare(`DELETE FROM mesas_final WHERE id = ?`).bind(id).run();
     await writeAudit(c, {
       accion: 'BAJA_MESA_FINAL',

@@ -11,7 +11,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { apiFetch, PlanDetalle, PlanResumen } from '../lib/api';
+import { apiFetch, formatAula, PlanDetalle, PlanResumen } from '../lib/api';
 import { navigateHash, useHashRoute } from '../lib/hash-router';
 import { HorarioBloqueInput, HorarioCalendarPicker } from './HorarioCalendarPicker';
 import { CalendarioCatedrasCapasView } from './CalendarioCatedrasCapasView';
@@ -279,9 +279,15 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
             <BookOpen className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="font-display text-xl font-bold">ABM de Cátedras y Parejas Pedagógicas</h2>
+            <h2 className="font-display text-xl font-bold">
+              {canEdit
+                ? 'ABM de Cátedras y Parejas Pedagógicas'
+                : 'Cátedras y Parejas Pedagógicas (Solo lectura)'}
+            </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Alta, baja y modificación de comisiones, aulas, horarios y asignación docente ({catedras.length} cátedras).
+              {canEdit
+                ? `Alta, baja y modificación de comisiones, aulas, horarios y asignación docente (${catedras.length} cátedras).`
+                : `Consulta de comisiones, aulas, horarios y equipos docentes vigentes (${catedras.length} cátedras).`}
             </p>
           </div>
         </div>
@@ -348,7 +354,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
               </div>
               <p className="mt-1 text-sm font-bold">{cat.materiaNombre}</p>
               <p className="text-xs text-[var(--text-muted)]">
-                {cat.horario || 'Sin horario'} {cat.aula ? `· Aula ${cat.aula}` : ''}
+                {cat.horario || 'Sin horario'} {cat.aula ? `· ${formatAula(cat.aula)}` : ''}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {cat.docentes.map((d) => (

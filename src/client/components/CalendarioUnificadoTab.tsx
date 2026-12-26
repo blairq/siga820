@@ -616,7 +616,8 @@ export function CalendarioUnificadoTab({ notify }: Props) {
           <div className="flex items-center gap-2">
             <Clock className="h-4.5 w-4.5 text-[var(--accent)]" />
             <h3 className="font-display text-sm font-bold">
-              Carga Horaria Semanal: {horasSemanalesTotales} horas reloj ({cargaHorariaPorMateria.length} materias)
+              Carga Horaria Semanal: {horasSemanalesTotales} horas reloj ({cargaHorariaPorMateria.length}{' '}
+              {cargaHorariaPorMateria.length === 1 ? 'materia' : 'materias'})
             </h3>
           </div>
           <span className="text-[11px] text-[var(--text-muted)]">
@@ -657,7 +658,9 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                 return (
                   <div
                     key={dia.num}
-                    className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3"
+                    className={`flex flex-col rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3 ${
+                      items.length === 0 ? 'hidden sm:flex' : ''
+                    }`}
                   >
                     <p className="mb-2 border-b border-[var(--border)] pb-1.5 font-display text-xs font-bold uppercase text-[var(--accent)]">
                       {dia.nombre}
@@ -873,7 +876,12 @@ export function CalendarioUnificadoTab({ notify }: Props) {
             Eventos del Calendario Académico ({data?.eventosAcademicos.length ?? 0})
           </h3>
           <div className="space-y-2">
-            {data?.eventosAcademicos.map((ev) => (
+            {(data?.eventosAcademicos.length ?? 0) === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--text-muted)]">
+                No hay eventos institucionales publicados para las próximas fechas.
+              </p>
+            ) : (
+              data?.eventosAcademicos.map((ev) => (
               <div key={ev.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${TIPO_COLORS[ev.tipo]}`}>
@@ -886,7 +894,8 @@ export function CalendarioUnificadoTab({ notify }: Props) {
                 </div>
                 <p className="mt-1 text-xs font-bold">{ev.titulo}</p>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 

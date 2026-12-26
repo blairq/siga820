@@ -219,9 +219,11 @@ export function LoginView({
               Continuar con Google Institucional
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </a>
-            <p className="mt-2.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-[var(--text-muted)]">
-              <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-              Con 1 clic integrás tu cuenta <code className="font-mono">@isettrelew.edu.ar</code> y recibís alertas de clases y exámenes directo en el Google Calendar de tu celular.
+            <p className="mt-2.5 flex items-start justify-center gap-1.5 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
+              <Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <span>
+                Con 1 clic integrás tu cuenta <code className="font-mono font-semibold">@isettrelew.edu.ar</code> y recibís alertas de clases y exámenes directo en el Google Calendar de tu celular.
+              </span>
             </p>
 
             {/* Demo role switcher */}

@@ -119,7 +119,20 @@ async function bootstrapDatabase() {
     .sort();
   for (const file of migrationFiles) {
     const migrationSql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
-    await adapter.db.exec(migrationSql);
+    try {
+      await adapter.db.exec(migrationSql);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/duplicate column name/i.test(msg)) throw err;
+      for (const stmt of migrationSql.split(';').map((s) => s.trim()).filter(Boolean)) {
+        try {
+          await adapter.db.exec(`${stmt};`);
+        } catch (subErr) {
+          const subMsg = subErr instanceof Error ? subErr.message : String(subErr);
+          if (!/duplicate column name/i.test(subMsg)) throw subErr;
+        }
+      }
+    }
   }
 
   const [planesCount, usuariosCount] = await Promise.all([

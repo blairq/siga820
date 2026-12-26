@@ -21,7 +21,7 @@ import {
   MapPin,
   Calendar,
 } from 'lucide-react';
-import { apiFetch, CalificacionHistorial, formatDateAR, formatDni } from '../lib/api';
+import { apiFetch, CalificacionHistorial, formatAula, formatDateAR, formatDni } from '../lib/api';
 import { CatedraDocsManager } from '../components/CatedraDocsManager';
 import { navigateHash, useHashRoute } from '../lib/hash-router';
 
@@ -66,6 +66,8 @@ interface AlumnoCatedra {
   nombreCompleto: string;
   estado: string;
   notaFinal: number | null;
+  inscriptoCatedra?: boolean;
+  cohorte?: number;
   historial: CalificacionHistorial[];
 }
 
@@ -94,6 +96,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   const [alumnosViewMode, setAlumnosViewMode] = useState<'table' | 'cards'>('table');
   const [catSearch, setCatSearch] = useState('');
   const [alumnoSearch, setAlumnoSearch] = useState('');
+  const [soloInscriptos, setSoloInscriptos] = useState(true);
   const [catSubTab, setCatSubTabState] = useState<'alumnos' | 'material'>(() =>
     hashRoute.segments[3] === 'material' ? 'material' : 'alumnos',
   );
@@ -210,17 +213,23 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
     );
   }, [catedras, catSearch]);
 
+  const inscriptosCount = useMemo(
+    () => alumnos.filter((a) => a.inscriptoCatedra).length,
+    [alumnos],
+  );
+
   const filteredAlumnos = useMemo(() => {
     const q = alumnoSearch.trim().toLowerCase();
-    if (!q) return alumnos;
-    return alumnos.filter(
+    const base = soloInscriptos && inscriptosCount > 0 ? alumnos.filter((a) => a.inscriptoCatedra) : alumnos;
+    if (!q) return base;
+    return base.filter(
       (a) =>
-        a.apellido.toLowerCase().includes(q) ||
-        a.nombre.toLowerCase().includes(q) ||
-        a.dni.toLowerCase().includes(q) ||
-        a.estado.toLowerCase().includes(q),
+        (a.apellido ?? '').toLowerCase().includes(q) ||
+        (a.nombre ?? '').toLowerCase().includes(q) ||
+        (a.dni ?? '').toLowerCase().includes(q) ||
+        (a.estado ?? '').toLowerCase().includes(q),
     );
-  }, [alumnos, alumnoSearch]);
+  }, [alumnos, alumnoSearch, soloInscriptos, inscriptosCount]);
 
   const handleSavePrivacy = async () => {
     if (!perfil) return;
@@ -410,7 +419,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                           </span>
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />
-                            Aula {cat.aula || '—'}
+                            {formatAula(cat.aula, 'Aula —')}
                           </span>
                         </div>
                       </div>
@@ -459,7 +468,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                               {cat.anio}° · Com. {cat.comision} ({cat.cicloLectivo})
                             </td>
                             <td className="px-4 py-3 text-[var(--text-muted)]">
-                              {cat.horario || 'A confirmar'} · Aula {cat.aula || '—'}
+                              {cat.horario || 'A confirmar'} · {formatAula(cat.aula, '—')}
                             </td>
                             <td className="px-4 py-3 text-right">
                               <button
@@ -535,8 +544,13 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                       {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
                     </h2>
                     <p className="mt-1 text-xs text-white/85">
-                      {selectedCat.planNombre} · {selectedCat.anio}° año · Comisión {selectedCat.comision} · Ciclo {selectedCat.cicloLectivo} · {selectedCat.horario || 'Horario a confirmar'} · Aula {selectedCat.aula || '—'}
+                      {selectedCat.planNombre} · {selectedCat.anio}° año · Comisión {selectedCat.comision} · Ciclo {selectedCat.cicloLectivo} · {selectedCat.horario || 'Horario a confirmar'} · {formatAula(selectedCat.aula, 'Aula —')}
                     </p>
+                    {selectedCat.docentes && selectedCat.docentes.length > 0 && (
+                      <p className="mt-1 text-[11px] text-white/75">
+                        Equipo docente: {selectedCat.docentes.map((d) => `${d.nombreCompleto} (${d.rolEnCatedra})`).join(' · ')}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -627,16 +641,28 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
               ) : (
                 <div className="siga-card p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-                    <div>
-                      <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
                         Planilla de Calificaciones · Historial Append-Only
                       </p>
-                      <h3 className="font-display text-lg font-bold text-[var(--text)]">
-                        {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
-                      </h3>
+                      {inscriptosCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSoloInscriptos((v) => !v)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                            soloInscriptos
+                              ? 'border-[#0D9488]/40 bg-[#0D9488]/10 text-[#0D9488]'
+                              : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {soloInscriptos
+                            ? `Solo inscriptos (${inscriptosCount}) · Ver todo el plan (${alumnos.length})`
+                            : `Mostrando todo el plan (${alumnos.length}) · Filtrar inscriptos (${inscriptosCount})`}
+                        </button>
+                      )}
                     </div>
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
-                      <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} de {alumnos.length} estudiantes
+                      <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} estudiantes en vista
                     </span>
                   </div>
 

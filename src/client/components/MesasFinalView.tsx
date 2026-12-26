@@ -20,6 +20,7 @@ import {
 import {
   apiFetch,
   apiUploadFormData,
+  formatAula,
   formatBytes,
   formatDateAR,
   formatDni,
@@ -49,10 +50,17 @@ interface MesaListRow {
   libro: string | null;
   folio: string | null;
   estado: 'ABIERTA' | 'CERRADA' | 'SUSPENDIDA';
+  diasLimiteInscripcion?: number;
+  diasLimiteBaja?: number;
+  fechaLimiteInscripcion?: string;
+  fechaLimiteBaja?: string;
+  esMiMesa?: boolean;
+  esTribunal?: boolean;
   inscriptosCount: number;
   rindieronCount: number;
   actasCount: number;
   puedeGestionar: boolean;
+  puedeConfigurarPlazos?: boolean;
   puedeCargarActa: boolean;
 }
 
@@ -144,6 +152,8 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   const [planFilter, setPlanFilter] = useState('');
   const [materiaFilter, setMateriaFilter] = useState('');
   const [estadoFilter, setEstadoFilter] = useState('');
+  const [onlyMyMesas, setOnlyMyMesas] = useState(false);
+  const [onlyMissingActa, setOnlyMissingActa] = useState(false);
 
   // Mesa seleccionada (#/<rol>/mesas/<id>)
   const [selectedMesaId, setSelectedMesaId] = useState<number | null>(() => {
@@ -167,6 +177,9 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   const [newAula, setNewAula] = useState('');
   const [newPresId, setNewPresId] = useState('');
   const [newVoc1Id, setNewVoc1Id] = useState('');
+  const [newVoc2Id, setNewVoc2Id] = useState('');
+  const [newDiasInsc, setNewDiasInsc] = useState('2');
+  const [newDiasBaja, setNewDiasBaja] = useState('1');
   const [newLibro, setNewLibro] = useState('');
   const [newFolio, setNewFolio] = useState('');
   const [savingMesa, setSavingMesa] = useState(false);
@@ -313,9 +326,11 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
         (m) =>
           (!planFilter || String(m.planId) === planFilter) &&
           (!materiaFilter || String(m.materiaId) === materiaFilter) &&
-          (!estadoFilter || m.estado === estadoFilter),
+          (!estadoFilter || m.estado === estadoFilter) &&
+          (!onlyMyMesas || m.esMiMesa) &&
+          (!onlyMissingActa || m.actasCount === 0),
       ),
-    [mesas, planFilter, materiaFilter, estadoFilter],
+    [mesas, planFilter, materiaFilter, estadoFilter, onlyMyMesas, onlyMissingActa],
   );
 
   const handleCreateMesa = async (e: React.FormEvent) => {
@@ -333,6 +348,9 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
           aula: newAula.trim() || null,
           presidenteId: newPresId ? Number(newPresId) : null,
           vocal1Id: newVoc1Id ? Number(newVoc1Id) : null,
+          vocal2Id: newVoc2Id ? Number(newVoc2Id) : null,
+          diasLimiteInscripcion: Number(newDiasInsc) >= 0 ? Number(newDiasInsc) : 2,
+          diasLimiteBaja: Number(newDiasBaja) >= 0 ? Number(newDiasBaja) : 1,
           libro: newLibro.trim() || null,
           folio: newFolio.trim() || null,
           estado: 'ABIERTA',
@@ -436,7 +454,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                 <p className="text-xs text-[var(--text-muted)]">
                   Tribunal: {detalle.mesa.presidenteNombre}
                   {detalle.mesa.vocal1Nombre ? ` / ${detalle.mesa.vocal1Nombre}` : ''}
-                  {detalle.mesa.aula ? ` · Aula ${detalle.mesa.aula}` : ''}
+                  {detalle.mesa.aula ? ` · ${formatAula(detalle.mesa.aula)}` : ''}
                 </p>
               )}
             </div>
@@ -750,12 +768,12 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
               </div>
               {resAsistencia === 'PRESENTE' && resCondicion !== 'Ausente' && (
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold">Nota (1 a 10)</label>
+                  <label className="mb-1 block text-[11px] font-semibold">Nota entera (1 a 10 — RAM)</label>
                   <input
                     type="number"
                     min={1}
                     max={10}
-                    step="0.5"
+                    step={1}
                     value={resNota}
                     onChange={(e) => setResNota(e.target.value)}
                     required
@@ -950,6 +968,30 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
           <option value="CERRADA">Cerradas (histórico)</option>
           <option value="SUSPENDIDA">Suspendidas</option>
         </select>
+
+        <button
+          type="button"
+          onClick={() => setOnlyMyMesas((v) => !v)}
+          className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+            onlyMyMesas
+              ? 'border-[#0D9488] bg-[#0D9488]/15 text-[#0D9488]'
+              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+          }`}
+        >
+          Solo mis mesas
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setOnlyMissingActa((v) => !v)}
+          className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+            onlyMissingActa
+              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+          }`}
+        >
+          Sin acta escaneada
+        </button>
       </div>
 
       {/* Lista de Fechas de Final */}
@@ -985,16 +1027,33 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                     {formatDateAR(m.fecha)} {m.hora ? `· ${m.hora}` : ''}
                   </span>
                   <span className="rounded bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] font-semibold">
-                    {m.planNombre} · {m.llamado}
+                    {m.planNombre} · {m.materiaAnio}° Año · {m.llamado}
                   </span>
+                  {m.esTribunal && (
+                    <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
+                      Sos tribunal
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 text-sm font-bold">
                   UC {m.materiaNumero}. {m.materiaNombre}
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                  {m.inscriptosCount} inscriptos · {m.rindieronCount} con resultado ·{' '}
+                  Tribunal: {m.presidenteNombre || 'Sin presidente'}
+                  {m.vocal1Nombre ? ` · V1: ${m.vocal1Nombre}` : ''}
+                  {m.vocal2Nombre ? ` · V2: ${m.vocal2Nombre}` : ''}
+                  {m.libro || m.folio ? ` · L° ${m.libro || '—'} / F° ${m.folio || '—'}` : ''}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                  {m.inscriptosCount} {m.inscriptosCount === 1 ? 'inscripto' : 'inscriptos'} · {m.rindieronCount} con resultado ·{' '}
                   <strong>{m.actasCount} acta(s) escaneada(s)</strong>
-                  {m.aula ? ` · ${m.aula}` : ''}
+                  {m.aula ? ` · ${formatAula(m.aula)}` : ''}
+                  {m.fechaLimiteInscripcion && m.fechaLimiteBaja && (
+                    <>
+                      {' · '}Inscr. hasta <strong>{formatDateAR(m.fechaLimiteInscripcion)}</strong> ({m.diasLimiteInscripcion}d) · Baja hasta{' '}
+                      <strong>{formatDateAR(m.fechaLimiteBaja)}</strong> ({m.diasLimiteBaja}d)
+                    </>
+                  )}
                 </p>
               </button>
 
@@ -1105,7 +1164,7 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                 />
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold">Presidente Tribunal</label>
                 <select
@@ -1135,6 +1194,49 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Vocal 2</label>
+                <select
+                  value={newVoc2Id}
+                  onChange={(e) => setNewVoc2Id(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                >
+                  <option value="">Sin asignar</option>
+                  {docentes.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.nombreCompleto}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">
+                  Días límite para inscribirse (antes de la fecha)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={newDiasInsc}
+                  onChange={(e) => setNewDiasInsc(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">
+                  Días límite para darse de baja (antes de la fecha)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={newDiasBaja}
+                  onChange={(e) => setNewDiasBaja(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

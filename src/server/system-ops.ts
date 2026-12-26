@@ -340,7 +340,21 @@ export function createNodeSystemOps(config: NodeSystemOpsConfig): SystemOpsAdapt
       .sort();
     for (const file of migrationFiles) {
       const sql = fs.readFileSync(path.join(config.migrationsDir, file), 'utf-8');
-      await config.db.exec(sql);
+      try {
+        await config.db.exec(sql);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column name/i.test(msg)) throw err;
+        // Ejecutar sentencia por sentencia ignorando columnas ya agregadas
+        for (const stmt of sql.split(';').map((s) => s.trim()).filter(Boolean)) {
+          try {
+            await config.db.exec(`${stmt};`);
+          } catch (subErr) {
+            const subMsg = subErr instanceof Error ? subErr.message : String(subErr);
+            if (!/duplicate column name/i.test(subMsg)) throw subErr;
+          }
+        }
+      }
       migrationsApplied.push(file);
     }
 

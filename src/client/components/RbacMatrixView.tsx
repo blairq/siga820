@@ -339,20 +339,34 @@ export function RbacMatrixView({ notify }: Props) {
         })}
       </div>
 
-      {/* Filters Toolbar */}
-      <div className="siga-card flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1 max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
-          <input
-            type="search"
-            placeholder="Buscar permiso por nombre o código..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] py-2 pl-9 pr-3 text-xs sm:text-sm"
-          />
+      {/* Filters Toolbar (2 filas para que el buscador tenga ancho real) */}
+      <div className="siga-card space-y-3 p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              placeholder="Buscar permiso por nombre, descripción o código..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] py-2 pl-9 pr-3 text-xs sm:text-sm"
+            />
+          </div>
+
+          <select
+            value={riskFilter}
+            onChange={(e) => setRiskFilter(e.target.value)}
+            className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs font-semibold"
+            aria-label="Filtrar por nivel de riesgo"
+          >
+            <option value="ALL">Todos los riesgos</option>
+            <option value="read">Solo Lectura</option>
+            <option value="write">Escritura</option>
+            <option value="critical">Críticos</option>
+          </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]/60 pt-2.5">
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
@@ -380,18 +394,11 @@ export function RbacMatrixView({ notify }: Props) {
               </button>
             ))}
           </div>
-
-          <select
-            value={riskFilter}
-            onChange={(e) => setRiskFilter(e.target.value)}
-            className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs font-semibold"
-            aria-label="Filtrar por nivel de riesgo"
-          >
-            <option value="ALL">Todos los riesgos</option>
-            <option value="read">Solo Lectura</option>
-            <option value="write">Escritura</option>
-            <option value="critical">Críticos</option>
-          </select>
+          <p className="text-[10px] text-[var(--text-muted)]">
+            <span className="font-semibold text-emerald-600">● Permitido</span> ·{' '}
+            <span className="font-semibold text-slate-400">○ Denegado</span> ·{' '}
+            <span className="font-semibold text-amber-600">🔒 Guardrail</span>
+          </p>
         </div>
       </div>
 

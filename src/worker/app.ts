@@ -1098,6 +1098,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             horario: string | null;
             aula: string | null;
             inscripto: boolean;
+            inscripcionCursadaId: number | null;
             parejaPedagogica: boolean;
             docentes: ReturnType<typeof sanitizeDocenteForRole>[];
           }
@@ -1109,6 +1110,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           const docentesFiltrados = rawDocs.map((d) =>
             sanitizeDocenteForRole(d, user.rol, cat.classroom_code),
           );
+          const inscRow = inscCursByCatedra.get(cat.id);
           catedraByMateriaNum.set(cat.materia_numero, {
             id: cat.id,
             cicloLectivo: cat.ciclo_lectivo,
@@ -1116,18 +1118,28 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             comision: cat.comision,
             horario: cat.horario,
             aula: cat.aula,
-            inscripto: inscCursByCatedra.has(cat.id),
+            inscripto: Boolean(inscRow),
+            inscripcionCursadaId: inscRow?.id ?? null,
             parejaPedagogica: rawDocs.length > 1,
             docentes: docentesFiltrados,
           });
         }
 
-        // Mesas de final disponibles del plan
+        // Mesas de final disponibles del plan (incluyendo tribunal y plazos separados de inscripción / baja)
         const mesasRes = await c.env.DB.prepare(
           `SELECT mf.id, mf.materia_id, m.numero AS materia_numero, m.nombre AS materia_nombre,
-                  mf.ciclo_lectivo, mf.llamado, mf.fecha, mf.hora, mf.aula, mf.estado
+                  mf.ciclo_lectivo, mf.llamado, mf.fecha, mf.hora, mf.aula, mf.estado,
+                  COALESCE(mf.dias_limite_inscripcion, p.dias_limite_inscripcion_final, 2) AS dias_limite_inscripcion,
+                  COALESCE(mf.dias_limite_baja, p.dias_limite_baja_final, 1) AS dias_limite_baja,
+                  (dp0.apellido || ', ' || dp0.nombre) AS presidente_nombre,
+                  (dp1.apellido || ', ' || dp1.nombre) AS vocal1_nombre,
+                  (dp2.apellido || ', ' || dp2.nombre) AS vocal2_nombre
            FROM mesas_final mf
+           JOIN planes_estudio p ON p.id = mf.plan_id
            JOIN materias m ON m.id = mf.materia_id
+           LEFT JOIN docentes_perfil dp0 ON dp0.id = mf.presidente_id
+           LEFT JOIN docentes_perfil dp1 ON dp1.id = mf.vocal1_id
+           LEFT JOIN docentes_perfil dp2 ON dp2.id = mf.vocal2_id
            WHERE mf.plan_id = ? AND mf.estado = 'ABIERTA'
            ORDER BY mf.fecha ASC, m.numero ASC`,
         )
@@ -1143,11 +1155,29 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             hora: string | null;
             aula: string | null;
             estado: string;
+            dias_limite_inscripcion: number;
+            dias_limite_baja: number;
+            presidente_nombre: string | null;
+            vocal1_nombre: string | null;
+            vocal2_nombre: string | null;
           }>();
+
+        const shiftDays = (ymd: string, minusDays: number): string => {
+          const p = ymd.split('-').map((x) => Number.parseInt(x, 10));
+          if (p.length !== 3 || p.some((x) => Number.isNaN(x))) return ymd;
+          const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+          dt.setUTCDate(dt.getUTCDate() - Math.max(0, minusDays));
+          return dt.toISOString().slice(0, 10);
+        };
 
         const matEvalByNum = new Map(planEvaluado.materias.map((m) => [m.numero, m]));
         const mesasDisponibles = (mesasRes.results ?? []).map((mf) => {
           const ev = matEvalByNum.get(mf.materia_numero);
+          const inscFin = inscFinByMesa.get(mf.id);
+          const diasInsc = Number(mf.dias_limite_inscripcion ?? 2);
+          const diasBaja = Number(mf.dias_limite_baja ?? 1);
+          const fechaLimiteInscripcion = shiftDays(mf.fecha, diasInsc);
+          const fechaLimiteBaja = shiftDays(mf.fecha, diasBaja);
           return {
             id: mf.id,
             materiaId: mf.materia_id,
@@ -1159,7 +1189,18 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             hora: mf.hora,
             aula: mf.aula,
             estado: mf.estado,
-            inscripto: inscFinByMesa.has(mf.id),
+            presidenteNombre: mf.presidente_nombre ?? null,
+            vocal1Nombre: mf.vocal1_nombre ?? null,
+            vocal2Nombre: mf.vocal2_nombre ?? null,
+            diasLimiteInscripcion: diasInsc,
+            diasLimiteBaja: diasBaja,
+            fechaLimiteInscripcion,
+            fechaLimiteBaja,
+            inscripcionAbiertaPorPlazo: hoy <= fechaLimiteInscripcion,
+            bajaAbiertaPorPlazo: hoy <= fechaLimiteBaja,
+            inscripto: Boolean(inscFin),
+            inscripcionFinalId: inscFin?.id ?? null,
+            condicionMesa: inscFin?.condicion_mesa ?? null,
             habilitadaFinal: ev ? ev.final.habilitada : false,
             faltantesFinal: ev ? ev.final.faltantes : [],
           };
@@ -1537,12 +1578,38 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       }
 
       if (!data.esExcepcion) {
-        const ventanaOk = await isWindowOpen(c.env.DB, 'FINAL', mesa.plan_id, todayIsoDate());
+        const hoy = todayIsoDate();
+        const ventanaOk = await isWindowOpen(c.env.DB, 'FINAL', mesa.plan_id, hoy);
         if (!ventanaOk) {
           return c.json(
             { error: 'No hay una ventana de inscripción a mesas de final abierta para este plan.' },
             409,
           );
+        }
+        // Verificar plazo límite de inscripción previo a la fecha de la mesa (días antes)
+        const plazosRow = await c.env.DB.prepare(
+          `SELECT COALESCE(mf.dias_limite_inscripcion, p.dias_limite_inscripcion_final, 2) AS dias_insc
+           FROM mesas_final mf
+           JOIN planes_estudio p ON p.id = mf.plan_id
+           WHERE mf.id = ? LIMIT 1`,
+        )
+          .bind(mesa.id)
+          .first<{ dias_insc: number }>()
+          .catch(() => ({ dias_insc: 2 }));
+        const diasInsc = Number(plazosRow?.dias_insc ?? 2);
+        const fParts = mesa.fecha.split('-').map((x) => Number.parseInt(x, 10));
+        if (fParts.length === 3 && !fParts.some((x) => Number.isNaN(x))) {
+          const limDt = new Date(Date.UTC(fParts[0], fParts[1] - 1, fParts[2]));
+          limDt.setUTCDate(limDt.getUTCDate() - Math.max(0, diasInsc));
+          const limiteInsc = limDt.toISOString().slice(0, 10);
+          if (hoy > limiteInsc) {
+            return c.json(
+              {
+                error: `El plazo para inscribirse a esta mesa venció el ${limiteInsc} (${diasInsc} día(s) antes de la fecha del final).`,
+              },
+              409,
+            );
+          }
         }
       }
 
@@ -1658,6 +1725,133 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         },
         201,
       );
+    },
+  );
+
+  // Baja de inscripción a mesa de final (respetando dias_limite_baja para estudiantes)
+  app.delete(
+    '/api/inscripciones/final/:id',
+    requireAnyPermission(['finales:inscribir', 'mesas:gestionar']),
+    async (c) => {
+      const user = c.get('user')!;
+      const inscId = Number.parseInt(c.req.param('id'), 10);
+      if (!Number.isInteger(inscId) || inscId <= 0) {
+        return c.json({ error: 'ID de inscripción inválido.' }, 400);
+      }
+
+      const row = await c.env.DB.prepare(
+        `SELECT inf.id, inf.estudiante_id, inf.mesa_final_id, inf.estado,
+                mf.fecha, mf.estado AS mesa_estado,
+                COALESCE(mf.dias_limite_baja, p.dias_limite_baja_final, 1) AS dias_baja,
+                e.usuario_id AS estudiante_usuario_id
+         FROM inscripciones_final inf
+         JOIN mesas_final mf ON mf.id = inf.mesa_final_id
+         JOIN planes_estudio p ON p.id = mf.plan_id
+         JOIN estudiantes e ON e.id = inf.estudiante_id
+         WHERE inf.id = ? LIMIT 1`,
+      )
+        .bind(inscId)
+        .first<{
+          id: number;
+          estudiante_id: number;
+          mesa_final_id: number;
+          estado: string;
+          fecha: string;
+          mesa_estado: string;
+          dias_baja: number;
+          estudiante_usuario_id: number | null;
+        }>();
+      if (!row || row.estado === 'BAJA') {
+        return c.json({ error: 'Inscripción a mesa de final no encontrada.' }, 404);
+      }
+
+      if (user.rol === 'ESTUDIANTE') {
+        if (row.estudiante_usuario_id !== user.userId) {
+          return c.json({ error: 'No podés dar de baja la inscripción de otro estudiante.' }, 403);
+        }
+        if (row.mesa_estado !== 'ABIERTA') {
+          return c.json({ error: 'La mesa ya está cerrada o suspendida.' }, 409);
+        }
+        const hoy = todayIsoDate();
+        const fParts = row.fecha.split('-').map((x) => Number.parseInt(x, 10));
+        if (fParts.length === 3 && !fParts.some((x) => Number.isNaN(x))) {
+          const limDt = new Date(Date.UTC(fParts[0], fParts[1] - 1, fParts[2]));
+          limDt.setUTCDate(limDt.getUTCDate() - Math.max(0, Number(row.dias_baja ?? 1)));
+          const limiteBaja = limDt.toISOString().slice(0, 10);
+          if (hoy > limiteBaja) {
+            return c.json(
+              {
+                error: `El plazo para darse de baja venció el ${limiteBaja} (${row.dias_baja} día(s) antes de la fecha del final).`,
+              },
+              409,
+            );
+          }
+        }
+      }
+
+      await c.env.DB.prepare(`UPDATE inscripciones_final SET estado = 'BAJA' WHERE id = ?`)
+        .bind(inscId)
+        .run();
+      await writeAudit(c, {
+        accion: 'BAJA_INSCRIPCION_FINAL',
+        entidad: 'inscripciones_final',
+        entidadId: inscId,
+        detalle: { estudianteId: row.estudiante_id, mesaFinalId: row.mesa_final_id },
+      });
+      if (row.estudiante_usuario_id) {
+        await syncUserGoogleCalendar(c.env, row.estudiante_usuario_id).catch(() => {});
+      }
+      return c.json({ ok: true, id: inscId });
+    },
+  );
+
+  // Baja de inscripción a cursada
+  app.delete(
+    '/api/inscripciones/cursada/:id',
+    requireAnyPermission(['cursadas:inscribir', 'estudiantes:gestionar']),
+    async (c) => {
+      const user = c.get('user')!;
+      const inscId = Number.parseInt(c.req.param('id'), 10);
+      if (!Number.isInteger(inscId) || inscId <= 0) {
+        return c.json({ error: 'ID de inscripción inválido.' }, 400);
+      }
+
+      const row = await c.env.DB.prepare(
+        `SELECT ic.id, ic.estudiante_id, ic.catedra_id, ic.estado,
+                e.usuario_id AS estudiante_usuario_id
+         FROM inscripciones_cursada ic
+         JOIN estudiantes e ON e.id = ic.estudiante_id
+         WHERE ic.id = ? LIMIT 1`,
+      )
+        .bind(inscId)
+        .first<{
+          id: number;
+          estudiante_id: number;
+          catedra_id: number;
+          estado: string;
+          estudiante_usuario_id: number | null;
+        }>();
+      if (!row || row.estado === 'BAJA') {
+        return c.json({ error: 'Inscripción a cursada no encontrada.' }, 404);
+      }
+
+      if (user.rol === 'ESTUDIANTE' && row.estudiante_usuario_id !== user.userId) {
+        return c.json({ error: 'No podés dar de baja la inscripción de otro estudiante.' }, 403);
+      }
+
+      await c.env.DB.prepare(`UPDATE inscripciones_cursada SET estado = 'BAJA' WHERE id = ?`)
+        .bind(inscId)
+        .run();
+      await writeAudit(c, {
+        accion: 'BAJA_INSCRIPCION_CURSADA',
+        entidad: 'inscripciones_cursada',
+        entidadId: inscId,
+        detalle: { estudianteId: row.estudiante_id, catedraId: row.catedra_id },
+      });
+      if (row.estudiante_usuario_id) {
+        await syncUserGoogleCalendar(c.env, row.estudiante_usuario_id).catch(() => {});
+      }
+      return c.json({ ok: true, id: inscId });
     },
   );
 
@@ -1914,6 +2108,22 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         const rawHist = histByEst.get(e.id) ?? [];
         const ordered = ordenarCalificaciones(rawHist.map(dbCalToDomain));
         const ultima = ordered.length > 0 ? ordered[ordered.length - 1] : null;
+        const estadoDerivado = (() => {
+          if (ultima) {
+            if (
+              ultima.condicion === 'Promocionada' ||
+              ultima.condicion === 'Final' ||
+              ultima.condicion === 'Libre' ||
+              ultima.condicion === 'Equivalencia'
+            ) {
+              return 'APROBADA';
+            }
+            if (ultima.condicion === 'Cursada') return 'REGULAR';
+            if (ultima.condicion === 'Desaprobada' || ultima.condicion === 'Ausente') return 'DESAPROBADA';
+          }
+          if (e.inscripto_catedra === 1) return 'CURSANDO';
+          return 'PENDIENTE';
+        })();
         return {
           estudianteId: e.id,
           dni: e.dni,
@@ -1921,6 +2131,8 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           nombre: e.nombre,
           nombreCompleto: `${e.apellido}, ${e.nombre}`,
           cohorte: e.cohorte,
+          estado: estadoDerivado,
+          notaFinal: ultima?.nota ?? null,
           estadoCarrera: e.estado_carrera,
           inscriptoCatedra: e.inscripto_catedra === 1,
           estadoCursada: e.estado_cursada,
@@ -3247,6 +3459,52 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     },
   );
 
+  // Eliminar documento del legajo (estudiante solo propios PENDIENTE/RECHAZADO; Secretaría/Admin cualquiera)
+  app.delete('/api/documentos/:id', requireAuth(), async (c) => {
+    const user = c.get('user')!;
+    if (user.rol === 'AUDITORIA') return c.json({ error: 'Cuenta de solo lectura.' }, 403);
+    const docId = Number.parseInt(c.req.param('id'), 10);
+    const doc = await c.env.DB.prepare(
+      `SELECT d.id, d.estudiante_id, d.estado_validacion, d.storage_mode, d.r2_key, e.usuario_id AS est_user_id
+       FROM documentos_estudiante d
+       JOIN estudiantes e ON e.id = d.estudiante_id
+       WHERE d.id = ? LIMIT 1`,
+    )
+      .bind(docId)
+      .first<{
+        id: number;
+        estudiante_id: number;
+        estado_validacion: string;
+        storage_mode: string;
+        r2_key: string | null;
+        est_user_id: number | null;
+      }>();
+    if (!doc) return c.json({ error: 'Documento no encontrado.' }, 404);
+
+    if (user.rol === 'ESTUDIANTE') {
+      if (doc.est_user_id !== user.userId) {
+        return c.json({ error: 'No podés eliminar documentos de otro estudiante.' }, 403);
+      }
+      if (doc.estado_validacion === 'APROBADO') {
+        return c.json({ error: 'No podés eliminar un documento ya aprobado por Secretaría.' }, 409);
+      }
+    } else if (user.rol !== 'ADMIN' && user.rol !== 'SECRETARIA') {
+      return c.json({ error: 'Permisos insuficientes.' }, 403);
+    }
+
+    if (doc.storage_mode === 'R2' && doc.r2_key && c.env.DOCS_BUCKET) {
+      await c.env.DOCS_BUCKET.delete(doc.r2_key).catch(() => {});
+    }
+    await c.env.DB.prepare(`DELETE FROM documentos_estudiante WHERE id = ?`).bind(docId).run();
+    await writeAudit(c, {
+      accion: 'BAJA_DOCUMENTO_LEGAJO',
+      entidad: 'documentos_estudiante',
+      entidadId: docId,
+      detalle: { estudianteId: doc.estudiante_id, estadoAnterior: doc.estado_validacion },
+    });
+    return c.json({ ok: true, id: docId });
+  });
+
   /* ---------------------------------------------------------------- */
   /* Administración: usuarios, roles, cátedras, parejas pedagógicas   */
   /* ---------------------------------------------------------------- */
@@ -3280,8 +3538,22 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
 
     if (!existing) return c.json({ error: 'Usuario no encontrado.' }, 404);
 
+    const currentUser = c.get('user')!;
     const nextActivo =
       parsed.data.activo !== undefined ? (parsed.data.activo ? 1 : 0) : existing.activo;
+
+    // Guardrail anti-lockout: no auto-degradarse ni dejar al sistema sin ningún ADMIN activo
+    if (currentUser.userId === targetId && (parsed.data.rol !== 'ADMIN' || nextActivo === 0)) {
+      return c.json({ error: 'No podés quitarte tu propio rol de Administrador ni desactivar tu cuenta.' }, 400);
+    }
+    if (existing.rol === 'ADMIN' && existing.activo === 1 && (parsed.data.rol !== 'ADMIN' || nextActivo === 0)) {
+      const admCount = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM usuarios WHERE rol = 'ADMIN' AND activo = 1`,
+      ).first<{ cnt: number }>();
+      if (Number(admCount?.cnt ?? 0) <= 1) {
+        return c.json({ error: 'No se puede degradar ni desactivar al último administrador activo.' }, 409);
+      }
+    }
 
     await c.env.DB.prepare(
       `UPDATE usuarios SET rol = ?, activo = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
@@ -3335,9 +3607,29 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     return c.json({
       catedras: (catRes.results ?? []).map((r) => {
         const row = r as Record<string, unknown>;
-        const equipo = docsByCat.get(Number(row.id)) ?? [];
+        const equipo = (docsByCat.get(Number(row.id)) ?? []).map((d) => ({
+          ...d,
+          id: Number(d.docente_perfil_id),
+          docentePerfilId: Number(d.docente_perfil_id),
+          nombreCompleto: `${d.apellido ?? ''}, ${d.nombre ?? ''}`.replace(/^,\s*|,\s*$/g, ''),
+          rolEnCatedra: String(d.rol_en_catedra ?? 'TITULAR'),
+        }));
         return {
           ...row,
+          id: Number(row.id),
+          planId: Number(row.plan_id),
+          planCodigo: String(row.plan_codigo ?? ''),
+          planNombre: String(row.plan_nombre ?? ''),
+          materiaId: Number(row.materia_id),
+          materiaNumero: Number(row.materia_numero ?? 0),
+          materiaNombre: String(row.materia_nombre ?? ''),
+          cicloLectivo: Number(row.ciclo_lectivo ?? 0),
+          cuatrimestre: String(row.cuatrimestre ?? 'ANUAL'),
+          comision: String(row.comision ?? 'A'),
+          horario: (row.horario as string | null) ?? null,
+          aula: (row.aula as string | null) ?? null,
+          classroomCode: (row.classroom_code as string | null) ?? null,
+          activa: Number(row.activa ?? 1) === 1,
           parejaPedagogica: equipo.length > 1 || Number(row.docentes_requeridos ?? 1) > 1,
           docentes: equipo,
         };
@@ -3346,7 +3638,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     });
   });
 
-  app.post('/api/admin/catedras', requireRoles(['ADMIN']), async (c) => {
+  app.post('/api/admin/catedras', requirePermission('catedras:administrar'), async (c) => {
     const body = await c.req.json().catch(() => null);
     const parsed = crearCatedraSchema.safeParse(body);
     if (!parsed.success) {
@@ -3403,7 +3695,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     return c.json({ ok: true, id }, 201);
   });
 
-  app.post('/api/admin/catedras/:id/docentes', requireRoles(['ADMIN']), async (c) => {
+  app.post('/api/admin/catedras/:id/docentes', requirePermission('catedras:administrar'), async (c) => {
     const catedraId = Number(c.req.param('id'));
     if (!Number.isInteger(catedraId) || catedraId <= 0) {
       return c.json({ error: 'ID de cátedra inválido.' }, 400);
@@ -3442,7 +3734,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     return c.json({ ok: true, catedraId, docentePerfilId: parsed.data.docentePerfilId }, 201);
   });
 
-  app.delete('/api/admin/catedras/:id/docentes/:docenteId', requireRoles(['ADMIN']), async (c) => {
+  app.delete('/api/admin/catedras/:id/docentes/:docenteId', requirePermission('catedras:administrar'), async (c) => {
     const catedraId = Number(c.req.param('id'));
     const docenteId = Number(c.req.param('docenteId'));
     if (!Number.isInteger(catedraId) || !Number.isInteger(docenteId)) {
@@ -3935,6 +4227,18 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
            FROM actas_final`,
         ).all();
         tablas[table] = res.results ?? [];
+      } else if (
+        (table === 'programas_materia' ||
+          table === 'catedra_documentos' ||
+          table === 'documentos_portal') &&
+        !includeFiles
+      ) {
+        const res = await c.env.DB.prepare(`SELECT * FROM ${table}`).all();
+        tablas[table] = ((res.results ?? []) as Array<Record<string, unknown>>).map((row) => {
+          const copy = { ...row };
+          delete copy.archivo_base64;
+          return copy;
+        });
       } else if (table === 'google_calendar_sync') {
         // Nunca exportar refresh_token de Google OAuth en backups JSON
         const res = await c.env.DB.prepare(
@@ -3957,6 +4261,12 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     }
 
     const fecha = todayIsoDate();
+    await writeAudit(c, {
+      accion: 'BACKUP_DESCARGADO',
+      entidad: 'sistema',
+      entidadId: fecha,
+      detalle: { includeFiles, totalTablas: ALL_TABLES.length },
+    });
     const payload = {
       app: 'SIGA 820',
       version: '1.0',

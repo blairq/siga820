@@ -485,10 +485,11 @@ export function SecretariaView({ activeSection, notify }: Props) {
                                 notify(err instanceof Error ? err.message : 'Error eliminando estudiante', 'error');
                               }
                             }}
-                            className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
-                            aria-label="Eliminar estudiante"
+                            title="Dar de baja estudiante (preserva historial académico)"
+                            className="rounded-lg border border-amber-500/35 px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                            aria-label="Dar de baja estudiante"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            Baja
                           </button>
                         </div>
                       </td>

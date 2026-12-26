@@ -507,6 +507,27 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
     } catch {
       permisos = user.rol === 'ADMIN' ? [...ALL_PERMISO_CODIGOS] : [];
     }
+    let planesCoordinados: Array<{ planId: number; planCodigo: string; planNombre: string }> = [];
+    if (user.userId > 0) {
+      try {
+        const coordRes = await c.env.DB.prepare(
+          `SELECT cc.plan_id, p.codigo AS plan_codigo, p.nombre_corto AS plan_nombre
+           FROM coordinadores_carrera cc
+           JOIN planes_estudio p ON p.id = cc.plan_id
+           WHERE cc.usuario_id = ? AND cc.activo = 1
+           ORDER BY p.nombre_corto ASC`,
+        )
+          .bind(user.userId)
+          .all();
+        planesCoordinados = ((coordRes.results ?? []) as Array<Record<string, unknown>>).map((r) => ({
+          planId: Number(r.plan_id),
+          planCodigo: String(r.plan_codigo),
+          planNombre: String(r.plan_nombre),
+        }));
+      } catch {
+        planesCoordinados = [];
+      }
+    }
     return c.json({
       authenticated: true,
       authMode,
@@ -518,6 +539,7 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
         nombre: user.nombre,
         readOnly: user.rol === 'AUDITORIA',
         permisos,
+        planesCoordinados,
       },
     });
   });

@@ -8,6 +8,7 @@ export interface AuthUser {
   rol: RolUsuario;
   readOnly?: boolean;
   permisos?: string[];
+  planesCoordinados?: Array<{ planId: number; planCodigo: string; planNombre: string }>;
 }
 
 export function hasPermission(user: AuthUser | null | undefined, permiso: string): boolean {
@@ -139,6 +140,7 @@ export interface MateriaEvaluada {
     horario: string | null;
     aula: string | null;
     inscripto: boolean;
+    inscripcionCursadaId?: number | null;
     parejaPedagogica: boolean;
     docentes: DocenteFiltrado[];
   } | null;
@@ -450,3 +452,15 @@ export const EVENTO_TIPO_LABELS: Record<TipoEventoCalendario, string> = {
   ACADEMICO: 'Académico',
   RECESO: 'Receso',
 };
+
+/**
+ * Formatea un nombre de aula sin duplicar el prefijo "Aula " (evita "Aula Aula 2" o "Aula Laboratorio 2").
+ */
+export function formatAula(aula: string | null | undefined, fallback = 'Aula a confirmar'): string {
+  const clean = (aula ?? '').trim();
+  if (!clean) return fallback;
+  if (/^(aula|laboratorio|lab\.|taller|sal[oó]n|auditorio|sum)\b/i.test(clean)) {
+    return clean;
+  }
+  return `Aula ${clean}`;
+}

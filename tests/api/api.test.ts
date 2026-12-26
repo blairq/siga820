@@ -743,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(29);
+      expect(body.permisos.length).toBe(30);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1468,7 +1468,7 @@ describe('SIGA 820 API Integration Tests', () => {
         body: {
           planId: logCarrera!.planId,
           materiaId: targetMat!.materiaId,
-          fecha: '2026-12-20',
+          fecha: '2027-02-20',
           hora: '18:30',
           aula: 'Aula Magna',
           llamado: '2° Llamado Diciembre 2026',
@@ -1541,7 +1541,12 @@ describe('SIGA 820 API Integration Tests', () => {
       expect(alumnoRow!.condicionResultado).toBe('Final');
       expect(alumnoRow!.calificacionId).toBeGreaterThan(0);
 
-      // 8) Descargar el PDF del acta con headers de seguridad
+      // 8) Descargar el PDF del acta con headers de seguridad (docente ok, estudiante 403)
+      const estActaForbidden = await api('GET', `/api/actas-final/${actaCreated.id}/archivo`, {
+        cookie: estCookie,
+      });
+      expect(estActaForbidden.status).toBe(403);
+
       const pdfRes = await api('GET', `/api/actas-final/${actaCreated.id}/archivo`, {
         cookie: docenteCookie,
       });
@@ -1549,6 +1554,34 @@ describe('SIGA 820 API Integration Tests', () => {
       expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
       expect(pdfRes.headers.get('x-content-type-options')).toBe('nosniff');
       expect(pdfRes.headers.get('content-security-policy')).toContain('sandbox');
+
+      // 9) Plazos separados de inscripción y baja en finales
+      const mesaPlazos = await api('POST', '/api/mesas-final', {
+        cookie: docenteCookie,
+        body: {
+          planId: logCarrera!.planId,
+          materiaId: targetMat!.materiaId,
+          fecha: '2029-12-20',
+          hora: '19:00',
+          aula: 'Aula 9',
+          llamado: 'Llamado Plazos Test',
+          diasLimiteInscripcion: 3,
+          diasLimiteBaja: 1,
+          estado: 'ABIERTA',
+        },
+      });
+      expect(mesaPlazos.status).toBe(201);
+      const mpId = ((await mesaPlazos.json()) as { id: number }).id;
+      const inscPlazo = await api('POST', '/api/inscripciones/final', {
+        cookie: estCookie,
+        body: { mesaFinalId: mpId },
+      });
+      expect(inscPlazo.status).toBe(201);
+      const inscPlazoId = ((await inscPlazo.json()) as { id: number }).id;
+      const bajaPlazo = await api('DELETE', `/api/inscripciones/final/${inscPlazoId}`, {
+        cookie: estCookie,
+      });
+      expect(bajaPlazo.status).toBe(200);
     });
   });
 });

@@ -92,7 +92,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
   const [logs, setLogs] = useState<SystemLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [seedDemo, setSeedDemo] = useState(true);
+  const [seedDemo, setSeedDemo] = useState(false);
   const [busyInit, setBusyInit] = useState(false);
   const [busyDemoConnect, setBusyDemoConnect] = useState(false);
   const [busyDisconnect, setBusyDisconnect] = useState(false);
@@ -262,13 +262,14 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
 
   const gd = status.googleDrive;
   const storageReady = gd.connected || status.fuse.writable;
+  const hasWarnings = status.usingDefaultAdminPassword || !gd.connected;
 
   return (
     <div className="space-y-6 animate-fade-up">
       {/* Encabezado simple */}
       <div
         className={`rounded-2xl border p-5 ${
-          status.installed
+          status.installed && !hasWarnings
             ? 'border-emerald-500/35 bg-emerald-500/10'
             : 'border-amber-500/40 bg-amber-500/10'
         }`}
@@ -277,16 +278,18 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
           <div className="flex items-center gap-3.5">
             <div
               className={`flex h-11 w-11 items-center justify-center rounded-xl text-white ${
-                status.installed ? 'bg-emerald-600' : 'bg-amber-600'
+                status.installed && !hasWarnings ? 'bg-emerald-600' : 'bg-amber-600'
               }`}
             >
               <Wrench className="h-5 w-5" />
             </div>
             <div>
               <h2 className="font-display text-xl font-bold">
-                {status.installed
+                {status.installed && !hasWarnings
                   ? 'SIGA 820 instalado y listo'
-                  : 'Configuración rápida en 2 pasos'}
+                  : status.installed
+                    ? 'SIGA 820 instalado con advertencias pendientes'
+                    : 'Configuración rápida en 2 pasos'}
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
                 Conectá una cuenta de Google para autoconfigurar la carpeta Home en Drive y luego generá la base de datos.
@@ -616,9 +619,13 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
           </div>
           <button
             type="button"
-            disabled={busyCleanup}
+            disabled={busyCleanup || status.fuse.tmpFilesCount === 0}
             onClick={handleCleanupTmp}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+              status.fuse.tmpFilesCount > 0
+                ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+                : 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-muted)] opacity-60 cursor-not-allowed'
+            }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
             Borrar temporarios ({status.fuse.tmpFilesCount})

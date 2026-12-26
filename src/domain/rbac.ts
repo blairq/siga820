@@ -39,9 +39,10 @@ export type PermisoCodigo =
   | 'documentos:subir'
   | 'documentos:ver_todos'
   | 'documentos:validar'
-  // Institucional (6)
+  // Institucional (7)
   | 'estudiantes:gestionar'
   | 'mesas:gestionar'
+  | 'mesas:configurar_plazos'
   | 'estadisticas:ver'
   | 'auditoria:ver'
   | 'doc_institucional:gestionar'
@@ -336,6 +337,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     esMutacion: true,
   },
   {
+    codigo: 'mesas:configurar_plazos',
+    nombre: 'Configurar plazos de finales (inscripción y baja)',
+    descripcion: 'Definir días límite previos para inscribirse y para darse de baja en mesas de examen final.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
     codigo: 'estadisticas:ver',
     nombre: 'Ver estadísticas',
     descripcion: 'Consultar indicadores de matrícula por carrera, cohorte y condición.',
@@ -446,6 +455,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'documentos:validar',
     'estudiantes:gestionar',
     'mesas:gestionar',
+    'mesas:configurar_plazos',
     'estadisticas:ver',
     'auditoria:ver',
     'doc_institucional:gestionar',

@@ -147,6 +147,69 @@ const coordinadorCreateSchema = z.object({
   planId: z.coerce.number().int().positive(),
 });
 
+function computeDeadlineDate(fechaYmd: string, diasAntes: number): string {
+  const parts = fechaYmd.split('-').map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return fechaYmd;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  dt.setUTCDate(dt.getUTCDate() - Math.max(0, diasAntes));
+  return dt.toISOString().slice(0, 10);
+}
+
+async function validateMesaConflicts(
+  db: D1Database,
+  params: {
+    excludeMesaId?: number;
+    fecha: string;
+    hora: string | null;
+    aula: string | null;
+    presidenteId: number | null;
+    vocal1Id: number | null;
+    vocal2Id: number | null;
+  },
+): Promise<string | null> {
+  const tribunalIds = [params.presidenteId, params.vocal1Id, params.vocal2Id].filter(
+    (x): x is number => typeof x === 'number' && x > 0,
+  );
+  if (new Set(tribunalIds).size !== tribunalIds.length) {
+    return 'Un mismo docente no puede ocupar dos cargos en el tribunal de la misma mesa.';
+  }
+
+  const sameSlot = await db
+    .prepare(
+      `SELECT mf.id, mf.hora, mf.aula, mf.presidente_id, mf.vocal1_id, mf.vocal2_id, m.nombre AS materia_nombre
+       FROM mesas_final mf
+       JOIN materias m ON m.id = mf.materia_id
+       WHERE mf.fecha = ? AND mf.estado != 'SUSPENDIDA' ${params.excludeMesaId ? 'AND mf.id != ?' : ''}`,
+    )
+    .bind(...(params.excludeMesaId ? [params.fecha, params.excludeMesaId] : [params.fecha]))
+    .all();
+
+  const normHora = (params.hora ?? '').trim();
+  const normAula = (params.aula ?? '').trim().toLowerCase();
+
+  for (const row of (sameSlot.results ?? []) as Array<Record<string, unknown>>) {
+    const otherHora = String(row.hora ?? '').trim();
+    const sameTime = !normHora || !otherHora || normHora === otherHora;
+    if (!sameTime) continue;
+
+    if (normAula && String(row.aula ?? '').trim().toLowerCase() === normAula) {
+      return `Choque de aula: "${params.aula}" ya está asignada a la mesa de "${row.materia_nombre}" el ${params.fecha}${otherHora ? ` a las ${otherHora}` : ''}.`;
+    }
+
+    const otherTribunal = new Set(
+      [row.presidente_id, row.vocal1_id, row.vocal2_id]
+        .map((v) => Number(v))
+        .filter((v) => Number.isFinite(v) && v > 0),
+    );
+    for (const docId of tribunalIds) {
+      if (otherTribunal.has(docId)) {
+        return `Choque de tribunal: uno de los docentes ya integra la mesa de "${row.materia_nombre}" el ${params.fecha}${otherHora ? ` a las ${otherHora}` : ''}.`;
+      }
+    }
+  }
+  return null;
+}
+
 const mesaCreateSchema = z.object({
   planId: z.coerce.number().int().positive().optional(),
   planCodigo: z.string().trim().min(2).max(60).optional(),
@@ -161,6 +224,8 @@ const mesaCreateSchema = z.object({
   vocal2Id: z.coerce.number().int().positive().nullable().optional(),
   libro: z.string().trim().max(40).nullable().optional(),
   folio: z.string().trim().max(40).nullable().optional(),
+  diasLimiteInscripcion: z.coerce.number().int().min(0).max(60).optional(),
+  diasLimiteBaja: z.coerce.number().int().min(0).max(60).optional(),
   estado: z.enum(['ABIERTA', 'CERRADA', 'SUSPENDIDA']).optional().default('ABIERTA'),
 });
 
@@ -174,6 +239,8 @@ const mesaUpdateSchema = z.object({
   vocal2Id: z.coerce.number().int().positive().nullable().optional(),
   libro: z.string().trim().max(40).nullable().optional(),
   folio: z.string().trim().max(40).nullable().optional(),
+  diasLimiteInscripcion: z.coerce.number().int().min(0).max(60).optional(),
+  diasLimiteBaja: z.coerce.number().int().min(0).max(60).optional(),
   estado: z.enum(['ABIERTA', 'CERRADA', 'SUSPENDIDA']).optional(),
 });
 
@@ -288,7 +355,7 @@ export function registerMesasActasRoutes(
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const [mesasRes, perms, coordPlans] = await Promise.all([
+    const [mesasRes, perms, coordPlans, docentePerfil, myMateriasRes] = await Promise.all([
       c.env.DB.prepare(
         `SELECT mf.id, mf.plan_id, p.codigo AS plan_codigo, p.nombre_corto AS plan_nombre,
                 mf.materia_id, m.numero AS materia_numero, m.nombre AS materia_nombre, m.anio AS materia_anio,
@@ -298,6 +365,8 @@ export function registerMesasActasRoutes(
                 (dp1.apellido || ', ' || dp1.nombre) AS vocal1_nombre,
                 (dp2.apellido || ', ' || dp2.nombre) AS vocal2_nombre,
                 mf.libro, mf.folio, mf.estado, mf.created_at,
+                COALESCE(mf.dias_limite_inscripcion, p.dias_limite_inscripcion_final, 2) AS dias_limite_inscripcion,
+                COALESCE(mf.dias_limite_baja, p.dias_limite_baja_final, 1) AS dias_limite_baja,
                 (SELECT COUNT(*) FROM inscripciones_final inf WHERE inf.mesa_final_id = mf.id AND inf.estado != 'BAJA') AS inscriptos_count,
                 (SELECT COUNT(*) FROM mesa_final_resultados mfr WHERE mfr.mesa_final_id = mf.id) AS rindieron_count,
                 (SELECT COUNT(*) FROM actas_final af WHERE af.mesa_final_id = mf.id) AS actas_count
@@ -308,21 +377,55 @@ export function registerMesasActasRoutes(
          LEFT JOIN docentes_perfil dp1 ON dp1.id = mf.vocal1_id
          LEFT JOIN docentes_perfil dp2 ON dp2.id = mf.vocal2_id
          ${whereSql}
-         ORDER BY mf.fecha DESC, mf.id DESC`,
+         ORDER BY CASE WHEN mf.fecha >= date('now') THEN 0 ELSE 1 END ASC,
+                  CASE WHEN mf.fecha >= date('now') THEN mf.fecha END ASC,
+                  mf.fecha DESC, mf.id DESC`,
       )
         .bind(...params)
         .all(),
       getEffectivePermissionsForRole(c.env.DB, user.rol),
       getUserCoordinatedPlanIds(c.env.DB, user.userId),
+      c.env.DB.prepare(`SELECT id FROM docentes_perfil WHERE usuario_id = ? LIMIT 1`)
+        .bind(user.userId)
+        .first<{ id: number }>()
+        .catch(() => null),
+      c.env.DB.prepare(
+        `SELECT DISTINCT cat.materia_id
+         FROM catedra_docentes cd
+         JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id
+         JOIN catedras cat ON cat.id = cd.catedra_id
+         WHERE dp.usuario_id = ?`,
+      )
+        .bind(user.userId)
+        .all()
+        .catch(() => ({ results: [] })),
     ]);
 
+    const myDocentePerfilId = docentePerfil?.id ?? null;
+    const myMateriaIds = new Set(
+      ((myMateriasRes.results ?? []) as Array<{ materia_id: number }>).map((r) => Number(r.materia_id)),
+    );
+    const hoyYmd = new Date().toISOString().slice(0, 10);
+
     const hasMesasGlobal = user.rol !== 'AUDITORIA' && perms.has('mesas:gestionar');
+    const hasPlazosGlobal = user.rol !== 'AUDITORIA' && perms.has('mesas:configurar_plazos');
     const hasActasGlobal = user.rol !== 'AUDITORIA' && perms.has('actas_final:cargar');
 
     return c.json({
       misPlanesCoordinados: Array.from(coordPlans),
       mesas: ((mesasRes.results ?? []) as Record<string, unknown>[]).map((r) => {
         const planId = Number(r.plan_id);
+        const fecha = String(r.fecha);
+        const diasInsc = Number(r.dias_limite_inscripcion ?? 2);
+        const diasBaja = Number(r.dias_limite_baja ?? 1);
+        const fechaLimiteInscripcion = computeDeadlineDate(fecha, diasInsc);
+        const fechaLimiteBaja = computeDeadlineDate(fecha, diasBaja);
+        const esTribunal =
+          myDocentePerfilId !== null &&
+          (Number(r.presidente_id) === myDocentePerfilId ||
+            Number(r.vocal1_id) === myDocentePerfilId ||
+            Number(r.vocal2_id) === myDocentePerfilId);
+        const esMiMesa = esTribunal || myMateriaIds.has(Number(r.materia_id)) || coordPlans.has(planId);
         return {
           id: r.id,
           planId,
@@ -334,7 +437,7 @@ export function registerMesasActasRoutes(
           materiaAnio: r.materia_anio,
           cicloLectivo: r.ciclo_lectivo,
           llamado: r.llamado,
-          fecha: r.fecha,
+          fecha,
           hora: r.hora ?? null,
           aula: r.aula ?? null,
           presidenteId: r.presidente_id ?? null,
@@ -346,10 +449,19 @@ export function registerMesasActasRoutes(
           libro: r.libro ?? null,
           folio: r.folio ?? null,
           estado: r.estado,
+          diasLimiteInscripcion: diasInsc,
+          diasLimiteBaja: diasBaja,
+          fechaLimiteInscripcion,
+          fechaLimiteBaja,
+          inscripcionAbiertaPorPlazo: r.estado === 'ABIERTA' && hoyYmd <= fechaLimiteInscripcion,
+          bajaAbiertaPorPlazo: r.estado === 'ABIERTA' && hoyYmd <= fechaLimiteBaja,
+          esMiMesa,
+          esTribunal,
           inscriptosCount: Number(r.inscriptos_count ?? 0),
           rindieronCount: Number(r.rindieron_count ?? 0),
           actasCount: Number(r.actas_count ?? 0),
           puedeGestionar: hasMesasGlobal || coordPlans.has(planId),
+          puedeConfigurarPlazos: hasPlazosGlobal || hasMesasGlobal || coordPlans.has(planId),
           puedeCargarActa: hasActasGlobal || coordPlans.has(planId),
           createdAt: r.created_at,
         };
@@ -380,12 +492,34 @@ export function registerMesasActasRoutes(
       );
     }
 
+    const conflictErr = await validateMesaConflicts(c.env.DB, {
+      fecha: d.fecha,
+      hora: d.hora ?? null,
+      aula: d.aula ?? null,
+      presidenteId: d.presidenteId ?? null,
+      vocal1Id: d.vocal1Id ?? null,
+      vocal2Id: d.vocal2Id ?? null,
+    });
+    if (conflictErr) return c.json({ error: conflictErr }, 409);
+
+    const planDefaults = await c.env.DB.prepare(
+      `SELECT COALESCE(dias_limite_inscripcion_final, 2) AS di, COALESCE(dias_limite_baja_final, 1) AS db
+       FROM planes_estudio WHERE id = ? LIMIT 1`,
+    )
+      .bind(materia.plan_id)
+      .first<{ di: number; db: number }>()
+      .catch(() => ({ di: 2, db: 1 }));
+
+    const diasInsc = d.diasLimiteInscripcion ?? Number(planDefaults?.di ?? 2);
+    const diasBaja = d.diasLimiteBaja ?? Number(planDefaults?.db ?? 1);
+
     const ciclo = d.cicloLectivo ?? Number(d.fecha.slice(0, 4));
     const ins = await c.env.DB.prepare(
       `INSERT INTO mesas_final (
          plan_id, materia_id, ciclo_lectivo, llamado, fecha, hora, aula,
-         presidente_id, vocal1_id, vocal2_id, libro, folio, estado
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         presidente_id, vocal1_id, vocal2_id, libro, folio, estado,
+         dias_limite_inscripcion, dias_limite_baja
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         materia.plan_id,
@@ -401,6 +535,8 @@ export function registerMesasActasRoutes(
         d.libro ?? null,
         d.folio ?? null,
         d.estado,
+        diasInsc,
+        diasBaja,
       )
       .run();
 
@@ -435,24 +571,47 @@ export function registerMesasActasRoutes(
     if (!parsed.success) return c.json({ error: 'Datos inválidos.' }, 400);
     const d = parsed.data;
 
+    const nextFecha = d.fecha ?? String(existing.fecha);
+    const nextHora = d.hora !== undefined ? d.hora : ((existing.hora as string | null) ?? null);
+    const nextAula = d.aula !== undefined ? d.aula : ((existing.aula as string | null) ?? null);
+    const nextPres = d.presidenteId !== undefined ? d.presidenteId : (existing.presidente_id ? Number(existing.presidente_id) : null);
+    const nextVoc1 = d.vocal1Id !== undefined ? d.vocal1Id : (existing.vocal1_id ? Number(existing.vocal1_id) : null);
+    const nextVoc2 = d.vocal2Id !== undefined ? d.vocal2Id : (existing.vocal2_id ? Number(existing.vocal2_id) : null);
+
+    if ((d.estado ?? existing.estado) !== 'SUSPENDIDA') {
+      const conflictErr = await validateMesaConflicts(c.env.DB, {
+        excludeMesaId: id,
+        fecha: nextFecha,
+        hora: nextHora,
+        aula: nextAula,
+        presidenteId: nextPres,
+        vocal1Id: nextVoc1,
+        vocal2Id: nextVoc2,
+      });
+      if (conflictErr) return c.json({ error: conflictErr }, 409);
+    }
+
     await c.env.DB.prepare(
       `UPDATE mesas_final
        SET llamado = ?, fecha = ?, hora = ?, aula = ?,
            presidente_id = ?, vocal1_id = ?, vocal2_id = ?,
-           libro = ?, folio = ?, estado = ?
+           libro = ?, folio = ?, estado = ?,
+           dias_limite_inscripcion = ?, dias_limite_baja = ?
        WHERE id = ?`,
     )
       .bind(
         d.llamado ?? existing.llamado,
-        d.fecha ?? existing.fecha,
-        d.hora !== undefined ? d.hora : existing.hora,
-        d.aula !== undefined ? d.aula : existing.aula,
-        d.presidenteId !== undefined ? d.presidenteId : existing.presidente_id,
-        d.vocal1Id !== undefined ? d.vocal1Id : existing.vocal1_id,
-        d.vocal2Id !== undefined ? d.vocal2Id : existing.vocal2_id,
+        nextFecha,
+        nextHora,
+        nextAula,
+        nextPres,
+        nextVoc1,
+        nextVoc2,
         d.libro !== undefined ? d.libro : existing.libro,
         d.folio !== undefined ? d.folio : existing.folio,
         d.estado ?? existing.estado,
+        d.diasLimiteInscripcion ?? Number(existing.dias_limite_inscripcion ?? 2),
+        d.diasLimiteBaja ?? Number(existing.dias_limite_baja ?? 1),
         id,
       )
       .run();
@@ -920,10 +1079,13 @@ export function registerMesasActasRoutes(
 
   app.get('/api/actas-final/:actaId/archivo', requireAuth(), async (c) => {
     await ensureMesasActasTables(c.env.DB);
+    const user = c.get('user')!;
     const actaId = Number.parseInt(c.req.param('actaId'), 10);
     const row = await c.env.DB.prepare(
-      `SELECT nombre_archivo, mime_type, storage_mode, archivo_base64, r2_key
-       FROM actas_final WHERE id = ? LIMIT 1`,
+      `SELECT af.nombre_archivo, af.mime_type, af.storage_mode, af.archivo_base64, af.r2_key, mf.plan_id
+       FROM actas_final af
+       JOIN mesas_final mf ON mf.id = af.mesa_final_id
+       WHERE af.id = ? LIMIT 1`,
     )
       .bind(actaId)
       .first<{
@@ -932,8 +1094,23 @@ export function registerMesasActasRoutes(
         storage_mode: string;
         archivo_base64: string | null;
         r2_key: string | null;
+        plan_id: number;
       }>();
     if (!row) return c.json({ error: 'Acta no encontrada.' }, 404);
+
+    // P0 Seguridad: impedir que estudiantes u otros roles sin permiso accedan a actas firmadas con PII de terceros
+    const [perms, coordPlans] = await Promise.all([
+      getEffectivePermissionsForRole(c.env.DB, user.rol),
+      getUserCoordinatedPlanIds(c.env.DB, user.userId),
+    ]);
+    const canViewActa =
+      perms.has('actas_final:cargar') ||
+      perms.has('mesas:gestionar') ||
+      perms.has('auditoria:ver') ||
+      coordPlans.has(row.plan_id);
+    if (!canViewActa) {
+      return c.json({ error: 'No tenés permisos para visualizar actas de examen.' }, 403);
+    }
 
     let bytes: Uint8Array | null = null;
     if (row.storage_mode === 'R2' && row.r2_key && c.env.DOCS_BUCKET) {
@@ -960,13 +1137,24 @@ export function registerMesasActasRoutes(
     const user = c.get('user')!;
     const actaId = Number.parseInt(c.req.param('actaId'), 10);
     const row = await c.env.DB.prepare(
-      `SELECT af.id, af.storage_mode, af.r2_key, mf.plan_id
+      `SELECT af.id, af.mesa_final_id, af.numero_acta, af.libro, af.folio, af.storage_mode, af.r2_key,
+              mf.plan_id, mf.estado AS mesa_estado
        FROM actas_final af
        JOIN mesas_final mf ON mf.id = af.mesa_final_id
        WHERE af.id = ? LIMIT 1`,
     )
       .bind(actaId)
-      .first<{ id: number; storage_mode: string; r2_key: string | null; plan_id: number }>();
+      .first<{
+        id: number;
+        mesa_final_id: number;
+        numero_acta: string | null;
+        libro: string | null;
+        folio: string | null;
+        storage_mode: string;
+        r2_key: string | null;
+        plan_id: number;
+        mesa_estado: string;
+      }>();
     if (!row) return c.json({ error: 'Acta no encontrada.' }, 404);
 
     const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
@@ -974,12 +1162,25 @@ export function registerMesasActasRoutes(
     if (user.rol === 'AUDITORIA' || (!perms.has('actas_final:cargar') && !coordPlans.has(row.plan_id))) {
       return c.json({ error: 'Permisos insuficientes.' }, 403);
     }
+    if (row.mesa_estado === 'CERRADA' && user.rol !== 'ADMIN' && user.rol !== 'SECRETARIA') {
+      return c.json({ error: 'No se pueden eliminar actas de una mesa ya CERRADA.' }, 409);
+    }
 
     if (row.storage_mode === 'R2' && row.r2_key && c.env.DOCS_BUCKET) {
       await c.env.DOCS_BUCKET.delete(row.r2_key).catch(() => {});
     }
     await c.env.DB.prepare(`DELETE FROM actas_final WHERE id = ?`).bind(actaId).run();
-    await writeAudit(c, { accion: 'BAJA_ACTA_FINAL', entidad: 'actas_final', entidadId: actaId });
+    await writeAudit(c, {
+      accion: 'BAJA_ACTA_FINAL',
+      entidad: 'actas_final',
+      entidadId: actaId,
+      detalle: {
+        mesaFinalId: row.mesa_final_id,
+        numeroActa: row.numero_acta,
+        libro: row.libro,
+        folio: row.folio,
+      },
+    });
     return c.json({ ok: true });
   });
 }

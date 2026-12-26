@@ -241,7 +241,20 @@ export function registerCalendarAdvancedRoutes(
     ]),
     async (c) => {
       await ensureAdvancedTables(c.env.DB);
+      const user = c.get('user')!;
       const catedraId = Number.parseInt(c.req.param('catedraId'), 10);
+      if (user.rol === 'DOCENTE') {
+        const assigned = await c.env.DB.prepare(
+          `SELECT 1 FROM catedra_docentes cd
+           JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id
+           WHERE cd.catedra_id = ? AND dp.usuario_id = ? LIMIT 1`,
+        )
+          .bind(catedraId, user.userId)
+          .first();
+        if (!assigned) {
+          return c.json({ error: 'Solo los docentes asignados a esta cátedra pueden editar sus comentarios.' }, 403);
+        }
+      }
       const body = await c.req.json().catch(() => null);
       const parsed = comentariosSchema.safeParse(body);
       if (!parsed.success) {

@@ -27,6 +27,9 @@ import {
   BookMarked,
   Wrench,
   Bot,
+  Layers,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -79,6 +82,7 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
     { id: 'setup', label: 'Google Drive / Setup', icon: Wrench },
     { id: 'mcp', label: 'MCP / Antigravity', icon: Bot },
     { id: 'rbac', label: 'Seguridad RBAC', icon: ShieldCheck },
+    { id: 'auditoria', label: 'Auditoría', icon: Eye },
     { id: 'seed', label: 'Carga Seed Data', icon: Database },
     { id: 'planes', label: 'Planes DCI', icon: BookOpen },
     { id: 'backups', label: 'Respaldos', icon: HardDrive },
@@ -89,13 +93,16 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
 function buildNavItemsForUser(user: AuthUser): NavItem[] {
   const base = [...(NAV_BY_ROLE[user.rol] || NAV_BY_ROLE.ESTUDIANTE)];
   const isAuditoria = user.rol === 'AUDITORIA';
+  const isCoordinator = (user.planesCoordinados?.length ?? 0) > 0;
 
   if (isAuditoria || hasPermission(user, 'catedras:administrar')) {
-    base.push({ id: 'catedras', label: 'Cátedras', icon: BookOpen });
+    base.push({ id: 'catedras', label: 'Cátedras', icon: Layers });
   }
   if (
     isAuditoria ||
+    isCoordinator ||
     hasPermission(user, 'mesas:gestionar') ||
+    hasPermission(user, 'mesas:configurar_plazos') ||
     hasPermission(user, 'actas_final:cargar')
   ) {
     base.push({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck });
@@ -127,6 +134,7 @@ export function App() {
   const [demoUsers, setDemoUsers] = useState<DemoUser[]>([]);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeSection, setActiveSectionState] = useState('inicio');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const hashRoute = useHashRoute();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
@@ -460,6 +468,11 @@ export function App() {
           </div>
 
           <div className="hidden items-center gap-2 lg:flex">
+            {user.planesCoordinados && user.planesCoordinados.length > 0 && (
+              <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                Coordinador: {user.planesCoordinados.map((p) => p.planNombre).join(', ')}
+              </span>
+            )}
             {authMode === 'demo' && (
               <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
                 Modo Demo
@@ -528,9 +541,11 @@ export function App() {
                 <AdminSetupView notify={notify} />
               ) : user.rol === 'ADMIN' && activeSection === 'mcp' ? (
                 <McpTokensView notify={notify} />
+              ) : user.rol === 'ADMIN' && activeSection === 'auditoria' ? (
+                <AuditoriaView notify={notify} />
               ) : (
                 user.rol === 'ADMIN' && (
-                  <AdminView activeSection={activeSection} notify={notify} />
+                  <AdminView activeSection={activeSection} currentUserId={user.id} notify={notify} />
                 )
               )}
               {user.rol === 'AUDITORIA' && <AuditoriaView notify={notify} />}
@@ -539,26 +554,91 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Nav (Android-friendly, scroll horizontal si hay >5 tabs) */}
-      <nav className="no-print safe-bottom siga-glass fixed inset-x-0 bottom-0 z-30 flex items-center gap-1 overflow-x-auto border-t border-[var(--border)] px-2 pt-1.5 lg:hidden">
-        {navItems.map((item) => {
+      {/* Mobile Bottom Nav (máximo 5 ítems para no cortarse en pantallas de 360-412px) */}
+      <nav className="no-print safe-bottom siga-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--border)] px-1 pt-1.5 lg:hidden">
+        {(navItems.length > 5 ? navItems.slice(0, 4) : navItems).map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveSection(item.id)}
-              className={`flex min-w-[68px] flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
+              onClick={() => {
+                setActiveSection(item.id);
+                setMobileMoreOpen(false);
+              }}
+              className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
               }`}
             >
               <Icon className="h-5 w-5 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="max-w-full truncate">{item.label}</span>
             </button>
           );
         })}
+        {navItems.length > 5 && (
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((v) => !v)}
+            className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
+              mobileMoreOpen || navItems.slice(4).some((n) => n.id === activeSection)
+                ? 'text-[var(--accent)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5 shrink-0" />
+            <span>Más</span>
+          </button>
+        )}
       </nav>
+
+      {/* Bottom Sheet móvil para las secciones restantes */}
+      {mobileMoreOpen && navItems.length > 5 && (
+        <div
+          className="no-print fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] p-5 pb-8 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <p className="font-display text-sm font-bold text-[var(--text)]">Más secciones</p>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="rounded-lg p-1 hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {navItems.slice(4).map((item) => {
+                const Icon = item.icon;
+                const active = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveSection(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-3 text-left text-xs font-bold transition ${
+                      active
+                        ? 'border-[#0D9488] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <ToastStack toasts={toasts} />
     </div>

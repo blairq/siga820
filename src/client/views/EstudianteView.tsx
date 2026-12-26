@@ -25,6 +25,7 @@ import {
   DOC_TYPE_LABELS,
   DocumentoRow,
   fileToBase64,
+  formatAula,
   formatBytes,
   formatDateAR,
   formatDni,
@@ -69,7 +70,17 @@ interface CarreraResumen {
     fecha: string;
     hora: string | null;
     aula: string | null;
+    presidenteNombre?: string | null;
+    vocal1Nombre?: string | null;
+    vocal2Nombre?: string | null;
+    diasLimiteInscripcion?: number;
+    diasLimiteBaja?: number;
+    fechaLimiteInscripcion?: string;
+    fechaLimiteBaja?: string;
+    inscripcionAbiertaPorPlazo?: boolean;
+    bajaAbiertaPorPlazo?: boolean;
     inscripto: boolean;
+    inscripcionFinalId?: number | null;
     habilitadaFinal: boolean;
     faltantesFinal: Array<{ motivo: string }>;
   }>;
@@ -187,6 +198,34 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
       await loadData();
     } catch (e) {
       notify(e instanceof Error ? e.message : 'No se pudo inscribir al final', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBajaCursada = async (inscripcionId: number) => {
+    if (!window.confirm('¿Querés darte de baja de esta cursada?')) return;
+    setBusyId(`bc-${inscripcionId}`);
+    try {
+      await apiFetch(`/api/inscripciones/cursada/${inscripcionId}`, { method: 'DELETE' });
+      notify('Baja de cursada registrada.', 'info');
+      await loadData();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'No se pudo procesar la baja', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleBajaFinal = async (inscripcionId: number) => {
+    if (!window.confirm('¿Querés darte de baja de esta mesa de examen final?')) return;
+    setBusyId(`bf-${inscripcionId}`);
+    try {
+      await apiFetch(`/api/inscripciones/final/${inscripcionId}`, { method: 'DELETE' });
+      notify('Baja de mesa de final registrada.', 'info');
+      await loadData();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'No se pudo procesar la baja del final', 'error');
     } finally {
       setBusyId(null);
     }
@@ -408,16 +447,18 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
             </div>
           )}
 
-          {/* Quick list of assigned docentes (strictly privacy-filtered by backend) */}
+          {/* Quick list of assigned docentes (solo materias en cursada activa) */}
           <div className="siga-card p-5">
-            <h3 className="font-display text-base font-bold">Tus cátedras y contacto docente</h3>
+            <h3 className="font-display text-base font-bold">Tus cátedras activas y contacto docente</h3>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              Solo se muestran los datos que cada docente autorizó compartir.
+              Solo se muestran las materias que estás cursando actualmente y los datos que cada docente autorizó compartir.
             </p>
             <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-              {activeCarrera.materias
-                .filter((m) => m.docentes.length > 0)
-                .slice(0, 6)
+              {(() => {
+                const activas = activeCarrera.materias.filter((m) => m.catedra?.inscripto && m.docentes.length > 0);
+                const list = activas.length > 0 ? activas : activeCarrera.materias.filter((m) => m.docentes.length > 0 && m.estado !== 'APROBADA').slice(0, 4);
+                return list;
+              })()
                 .map((m) => (
                   <div
                     key={m.numero}
@@ -517,9 +558,21 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                     </div>
 
                     {m.catedra?.inscripto ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Inscripto/a
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Inscripto/a
+                        </span>
+                        {m.catedra.inscripcionCursadaId && (
+                          <button
+                            type="button"
+                            disabled={busyId === `bc-${m.catedra.inscripcionCursadaId}`}
+                            onClick={() => handleBajaCursada(m.catedra!.inscripcionCursadaId!)}
+                            className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/10"
+                          >
+                            Darme de baja
+                          </button>
+                        )}
+                      </div>
                     ) : m.estado === 'APROBADA' ? (
                       <span className="rounded-lg bg-[var(--brand-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--text-muted)]">
                         Aprobada ({m.notaFinal})
@@ -564,27 +617,62 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         UC {mf.materiaNumero} · {mf.materiaNombre}
                       </p>
                       <p className="text-xs text-[var(--text-muted)]">
-                        {mf.llamado} · {formatDateAR(mf.fecha)} {mf.hora || ''} · Aula {mf.aula || 'A confirmar'}
+                        {mf.llamado} · {formatDateAR(mf.fecha)} {mf.hora || ''} · {formatAula(mf.aula)}
                       </p>
-                      {!mf.habilitadaFinal && mf.faltantesFinal.length > 0 && (
-                        <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
-                          <AlertCircle className="h-3 w-3 shrink-0" />
-                          {mf.faltantesFinal.map((f) => f.motivo).join(' · ')}
+                      {(mf.presidenteNombre || mf.vocal1Nombre) && (
+                        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          Tribunal: {mf.presidenteNombre || 'A confirmar'}
+                          {mf.vocal1Nombre ? ` · ${mf.vocal1Nombre}` : ''}
+                          {mf.vocal2Nombre ? ` · ${mf.vocal2Nombre}` : ''}
                         </p>
+                      )}
+                      {mf.fechaLimiteInscripcion && mf.fechaLimiteBaja && (
+                        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                          Inscripción hasta <strong>{formatDateAR(mf.fechaLimiteInscripcion)}</strong> · Baja hasta{' '}
+                          <strong>{formatDateAR(mf.fechaLimiteBaja)}</strong>
+                        </p>
+                      )}
+                      {!mf.habilitadaFinal && mf.faltantesFinal.length > 0 && (
+                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-amber-700 dark:text-amber-300">
+                          {mf.faltantesFinal.map((f, idx) => (
+                            <li key={idx}>{f.motivo}</li>
+                          ))}
+                        </ul>
                       )}
                     </div>
                     {mf.inscripto ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Inscripto/a
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Inscripto/a
+                        </span>
+                        {mf.inscripcionFinalId && (
+                          <button
+                            type="button"
+                            disabled={mf.bajaAbiertaPorPlazo === false || busyId === `bf-${mf.inscripcionFinalId}`}
+                            onClick={() => handleBajaFinal(mf.inscripcionFinalId!)}
+                            title={
+                              mf.bajaAbiertaPorPlazo === false
+                                ? `Plazo de baja vencido (${mf.fechaLimiteBaja ? formatDateAR(mf.fechaLimiteBaja) : ''})`
+                                : 'Darse de baja de la mesa'
+                            }
+                            className="rounded-lg border border-rose-500/35 px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {mf.bajaAbiertaPorPlazo === false ? 'Plazo baja vencido' : 'Darme de baja'}
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <button
                         type="button"
-                        disabled={!mf.habilitadaFinal || busyId === `f-${mf.id}`}
+                        disabled={!mf.habilitadaFinal || mf.inscripcionAbiertaPorPlazo === false || busyId === `f-${mf.id}`}
                         onClick={() => handleInscribirFinal(mf.id)}
                         className="rounded-lg bg-[#0F2744] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#16375E] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#0D9488]"
                       >
-                        {mf.habilitadaFinal ? 'Anotarme al final' : 'No habilitado'}
+                        {!mf.habilitadaFinal
+                          ? 'No habilitado'
+                          : mf.inscripcionAbiertaPorPlazo === false
+                            ? 'Plazo inscripción vencido'
+                            : 'Anotarme al final'}
                       </button>
                     )}
                   </div>
@@ -652,7 +740,15 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">Pendiente de carga</p>
                       )}
                       {uploaded?.observacion_secretaria && (
-                        <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                        <p
+                          className={`mt-1 text-[11px] font-medium ${
+                            uploaded.estado_validacion === 'APROBADO'
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : uploaded.estado_validacion === 'RECHAZADO'
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-amber-600 dark:text-amber-300'
+                          }`}
+                        >
                           Obs.: {uploaded.observacion_secretaria}
                         </p>
                       )}

@@ -94,13 +94,16 @@ interface ApplyAggregate {
 
 interface Props {
   activeSection: string;
+  currentUserId?: number;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const CHUNK_ESTUDIANTES = 50;
 
-export function AdminView({ activeSection, notify }: Props) {
+export function AdminView({ activeSection, currentUserId, notify }: Props) {
   const [usuarios, setUsuarios] = useState<UsuarioRow[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('');
   const [, setPlanesVigentes] = useState<PlanResumen[]>([]);
   const [, setPlanesHistoricos] = useState<PlanResumen[]>([]);
   const [loading, setLoading] = useState(false);
@@ -610,11 +613,29 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
               <div>
                 <h3 className="font-display text-lg font-bold">Usuarios y Roles ({usuarios.length})</h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  ABM completo sobre cuentas institucionales @isettrelew.edu.ar y isfd820@chubut.edu.ar
+                  ABM completo sobre cuentas institucionales <code className="font-mono">@isettrelew.edu.ar</code> y{' '}
+                  <code className="font-mono">isfd820@chubut.edu.ar</code>
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Buscar nombre o correo..."
+                className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
+              />
+              <select
+                value={userRoleFilter}
+                onChange={(e) => setUserRoleFilter(e.target.value)}
+                className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="">Todos los roles</option>
+                {(Object.keys(ROL_LABELS) as RolUsuario[]).map((r) => (
+                  <option key={r} value={r}>{ROL_LABELS[r]}</option>
+                ))}
+              </select>
               {loading && <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />}
               <button
                 type="button"
@@ -643,10 +664,24 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                 </tr>
               </thead>
               <tbody>
-                {usuarios.map((u) => (
+                {usuarios
+                  .filter((u) => {
+                    if (userRoleFilter && u.rol !== userRoleFilter) return false;
+                    const q = userSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return u.nombre.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+                  })
+                  .map((u) => {
+                    const isSelf = currentUserId !== undefined && u.id === currentUserId;
+                    return (
                   <tr key={u.id} className="border-b border-[var(--border)]/60">
                     <td className="py-2.5 pr-3 font-semibold">
                       {u.nombre}
+                      {isSelf && (
+                        <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[9px] font-bold text-[var(--accent)]">
+                          Tu sesión
+                        </span>
+                      )}
                       {!u.activo && (
                         <span className="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-600">
                           Inactivo
@@ -657,8 +692,10 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                     <td className="py-2.5 pr-3">
                       <select
                         value={u.rol}
+                        disabled={isSelf}
                         onChange={(e) => handleRoleChange(u.id, e.target.value as RolUsuario)}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-semibold"
+                        title={isSelf ? 'No podés cambiar tu propio rol' : undefined}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
                       >
                         {(Object.keys(ROL_LABELS) as RolUsuario[]).map((r) => (
                           <option key={r} value={r}>{ROL_LABELS[r]}</option>
@@ -682,27 +719,30 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                         >
                           <Edit3 className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (!window.confirm(`¿Eliminar al usuario "${u.nombre}" (${u.email})?`)) return;
-                            try {
-                              await apiFetch(`/api/admin/usuarios/${u.id}`, { method: 'DELETE' });
-                              notify('Usuario eliminado.', 'info');
-                              await loadData();
-                            } catch (err) {
-                              notify(err instanceof Error ? err.message : 'Error eliminando usuario', 'error');
-                            }
-                          }}
-                          className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
-                          aria-label="Eliminar usuario"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar al usuario "${u.nombre}" (${u.email})?`)) return;
+                              try {
+                                await apiFetch(`/api/admin/usuarios/${u.id}`, { method: 'DELETE' });
+                                notify('Usuario eliminado.', 'info');
+                                await loadData();
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Error eliminando usuario', 'error');
+                              }
+                            }}
+                            className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                            aria-label="Eliminar usuario"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ))}
+                    );
+                  })}
               </tbody>
             </table>
           </div>
