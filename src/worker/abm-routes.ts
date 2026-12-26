@@ -1,0 +1,800 @@
+import type { Context, Hono } from 'hono';
+import { z } from 'zod';
+import { requireAnyPermission, requirePermission } from './auth';
+import type { AppVars, Env } from './env';
+
+type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
+
+function getClientIp(c: AppContext): string {
+  return (
+    c.req.header('cf-connecting-ip') ??
+    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ??
+    'local'
+  );
+}
+
+async function writeAudit(
+  c: AppContext,
+  params: {
+    accion: string;
+    entidad: string;
+    entidadId?: string | number | null;
+    detalle?: Record<string, unknown>;
+  },
+): Promise<void> {
+  const user = c.get('user');
+  const detalleJson = params.detalle ? JSON.stringify(params.detalle) : null;
+  await c.env.DB.prepare(
+    `INSERT INTO auditoria (usuario_id, accion, entidad, entidad_id, detalle_json, ip_o_origen)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      user?.userId ?? null,
+      params.accion,
+      params.entidad,
+      params.entidadId !== undefined && params.entidadId !== null ? String(params.entidadId) : null,
+      detalleJson,
+      getClientIp(c),
+    )
+    .run();
+}
+
+const planCreateSchema = z.object({
+  codigo: z.string().trim().min(2).max(60),
+  nombre: z.string().trim().min(3).max(220),
+  nombreCorto: z.string().trim().min(2).max(120),
+  normativa: z.string().trim().min(2).max(200),
+  anioInicio: z.coerce.number().int().min(1990).max(2100),
+  vigente: z.boolean().optional().default(true),
+  totalUC: z.coerce.number().int().min(0).max(200).optional().default(0),
+  totalHC: z.coerce.number().int().min(0).max(10000).nullable().optional(),
+  totalHR: z.coerce.number().int().min(0).max(10000).nullable().optional(),
+  tieneParejaPedagogica: z.boolean().optional().default(false),
+  tieneTripleEje: z.boolean().optional().default(false),
+  notaInstitucional: z.string().trim().max(600).nullable().optional(),
+});
+
+const planUpdateSchema = planCreateSchema.partial();
+
+const materiaCreateSchema = z.object({
+  numero: z.coerce.number().int().min(1).max(200),
+  anio: z.coerce.number().int().min(1).max(3),
+  regimen: z.enum(['ANUAL', '1C', '2C', '3C', '4C', '5C', '6C']).default('ANUAL'),
+  campo: z.enum(['FG', 'FF', 'FE', 'PP']).default('FE'),
+  nombre: z.string().trim().min(2).max(220),
+  hcSemanales: z.coerce.number().int().min(1).max(40).default(4),
+  hcTotales: z.coerce.number().int().min(1).max(1000).default(64),
+  cantidadDocentes: z.coerce.number().int().min(1).max(5).default(1),
+  notaAuditoria: z.string().trim().max(500).nullable().optional(),
+});
+
+const materiaUpdateSchema = materiaCreateSchema.partial();
+
+const correlCreateSchema = z.object({
+  tipo: z.enum([
+    'REQUIERE_REGULAR',
+    'REQUIERE_APROBADA_CURSAR',
+    'REQUIERE_APROBADA_FINAL',
+    'ANIO_COMPLETO_REGULAR',
+    'ANIO_COMPLETO_APROBADO',
+    'ANIO_COMPLETO_APROBADO_FINAL',
+  ]),
+  requiereMateriaId: z.coerce.number().int().positive().nullable().optional(),
+  requiereAnio: z.coerce.number().int().min(1).max(3).nullable().optional(),
+});
+
+const usuarioCreateSchema = z.object({
+  email: z.string().trim().email().max(180),
+  nombre: z.string().trim().min(2).max(160),
+  rol: z.enum(['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']),
+  activo: z.boolean().optional().default(true),
+});
+
+const usuarioUpdateSchema = z.object({
+  email: z.string().trim().email().max(180).optional(),
+  nombre: z.string().trim().min(2).max(160).optional(),
+  rol: z.enum(['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']).optional(),
+  activo: z.boolean().optional(),
+});
+
+const catedraUpdateSchema = z.object({
+  cicloLectivo: z.coerce.number().int().min(2000).max(2100).optional(),
+  cuatrimestre: z.string().trim().min(1).max(20).optional(),
+  comision: z.string().trim().min(1).max(20).optional(),
+  horario: z.string().trim().max(200).nullable().optional(),
+  aula: z.string().trim().max(80).nullable().optional(),
+  classroomCode: z.string().trim().max(60).nullable().optional(),
+  activa: z.boolean().optional(),
+});
+
+const estudianteUpdateSchema = z.object({
+  dni: z.string().trim().min(6).max(20).optional(),
+  apellido: z.string().trim().min(1).max(120).optional(),
+  nombre: z.string().trim().min(1).max(120).optional(),
+  emailContacto: z.string().trim().email().max(180).nullable().optional(),
+  telefono: z.string().trim().max(60).nullable().optional(),
+  condicionIngreso: z
+    .enum(['SECUNDARIO_COMPLETO', 'ADEUDA_MATERIAS', 'ARTICULO_7', 'PASE', 'EXTRANJERO'])
+    .optional(),
+  trayectoIntroductorio: z.boolean().optional(),
+});
+
+const mesaUpdateSchema = z.object({
+  llamado: z.string().trim().min(2).max(80).optional(),
+  fecha: z.string().trim().min(10).max(20).optional(),
+  hora: z.string().trim().max(20).nullable().optional(),
+  aula: z.string().trim().max(80).nullable().optional(),
+  estado: z.enum(['ABIERTA', 'CERRADA', 'SUSPENDIDA']).optional(),
+});
+
+export function registerAbmRoutes(
+  app: Hono<{ Bindings: Env; Variables: AppVars }>,
+): void {
+  const requirePlanManage = requireAnyPermission(['catedras:administrar', 'usuarios:gestionar']);
+
+  /* ================================================================ */
+  /* 1. ABM DE PLANES DE ESTUDIO DCI                                  */
+  /* ================================================================ */
+  app.post('/api/admin/planes', requirePlanManage, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = planCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Datos de plan inválidos.', detalles: parsed.error.flatten() }, 400);
+    }
+    const d = parsed.data;
+    const exists = await c.env.DB.prepare(`SELECT id FROM planes_estudio WHERE codigo = ? LIMIT 1`)
+      .bind(d.codigo)
+      .first<{ id: number }>();
+    if (exists) {
+      return c.json({ error: `Ya existe un plan con el código "${d.codigo}".` }, 409);
+    }
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO planes_estudio (
+         codigo, nombre, nombre_corto, normativa, anio_inicio, vigente, estado,
+         total_uc, total_hc, total_hr, tiene_pareja_pedagogica, tiene_triple_eje, nota_institucional
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        d.codigo,
+        d.nombre,
+        d.nombreCorto,
+        d.normativa,
+        d.anioInicio,
+        d.vigente ? 1 : 0,
+        d.vigente ? 'VIGENTE' : 'HISTORICO',
+        d.totalUC,
+        d.totalHC ?? null,
+        d.totalHR ?? null,
+        d.tieneParejaPedagogica ? 1 : 0,
+        d.tieneTripleEje ? 1 : 0,
+        d.notaInstitucional ?? null,
+      )
+      .run();
+
+    const newId = Number(res.meta.last_row_id);
+    await writeAudit(c, {
+      accion: 'ALTA_PLAN_ESTUDIO',
+      entidad: 'planes_estudio',
+      entidadId: newId,
+      detalle: { codigo: d.codigo, nombre: d.nombre },
+    });
+
+    return c.json({ ok: true, id: newId, codigo: d.codigo }, 201);
+  });
+
+  app.put('/api/admin/planes/:id', requirePlanManage, async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM planes_estudio WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Plan de estudios no encontrado.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = planUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Datos inválidos.', detalles: parsed.error.flatten() }, 400);
+    }
+    const d = parsed.data;
+    const vigente = d.vigente !== undefined ? (d.vigente ? 1 : 0) : Number(existing.vigente);
+
+    await c.env.DB.prepare(
+      `UPDATE planes_estudio
+       SET codigo = ?, nombre = ?, nombre_corto = ?, normativa = ?, anio_inicio = ?,
+           vigente = ?, estado = ?, total_uc = ?, total_hc = ?, total_hr = ?,
+           tiene_pareja_pedagogica = ?, tiene_triple_eje = ?, nota_institucional = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        d.codigo ?? existing.codigo,
+        d.nombre ?? existing.nombre,
+        d.nombreCorto ?? existing.nombre_corto,
+        d.normativa ?? existing.normativa,
+        d.anioInicio ?? existing.anio_inicio,
+        vigente,
+        vigente === 1 ? 'VIGENTE' : 'HISTORICO',
+        d.totalUC ?? existing.total_uc,
+        d.totalHC !== undefined ? d.totalHC : existing.total_hc,
+        d.totalHR !== undefined ? d.totalHR : existing.total_hr,
+        d.tieneParejaPedagogica !== undefined
+          ? d.tieneParejaPedagogica
+            ? 1
+            : 0
+          : existing.tiene_pareja_pedagogica,
+        d.tieneTripleEje !== undefined ? (d.tieneTripleEje ? 1 : 0) : existing.tiene_triple_eje,
+        d.notaInstitucional !== undefined ? d.notaInstitucional : existing.nota_institucional,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_PLAN_ESTUDIO',
+      entidad: 'planes_estudio',
+      entidadId: id,
+      detalle: { codigo: d.codigo ?? existing.codigo, vigente: vigente === 1 },
+    });
+
+    return c.json({ ok: true, id });
+  });
+
+  app.delete('/api/admin/planes/:id', requirePlanManage, async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(
+      `SELECT id, codigo, nombre FROM planes_estudio WHERE id = ? LIMIT 1`,
+    )
+      .bind(id)
+      .first<{ id: number; codigo: string; nombre: string }>();
+    if (!existing) return c.json({ error: 'Plan de estudios no encontrado.' }, 404);
+
+    const [insc, cals] = await Promise.all([
+      c.env.DB.prepare(`SELECT COUNT(*) AS c FROM inscripciones_carrera WHERE plan_id = ?`)
+        .bind(id)
+        .first<{ c: number }>(),
+      c.env.DB.prepare(`SELECT COUNT(*) AS c FROM calificaciones WHERE plan_id = ?`)
+        .bind(id)
+        .first<{ c: number }>(),
+    ]);
+    if ((insc?.c ?? 0) > 0 || (cals?.c ?? 0) > 0) {
+      return c.json(
+        {
+          error:
+            'No se puede eliminar un plan que tiene estudiantes inscriptos o calificaciones históricas. Podés pasarlo a estado Histórico (vigente = false).',
+        },
+        409,
+      );
+    }
+
+    await c.env.DB.prepare(`DELETE FROM planes_estudio WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_PLAN_ESTUDIO',
+      entidad: 'planes_estudio',
+      entidadId: id,
+      detalle: { codigo: existing.codigo, nombre: existing.nombre },
+    });
+
+    return c.json({ ok: true });
+  });
+
+  /* ================================================================ */
+  /* 2. ABM DE MATERIAS Y CORRELATIVIDADES                            */
+  /* ================================================================ */
+  app.post('/api/admin/planes/:planId/materias', requirePlanManage, async (c) => {
+    const planId = Number.parseInt(c.req.param('planId'), 10);
+    const plan = await c.env.DB.prepare(`SELECT id FROM planes_estudio WHERE id = ? LIMIT 1`)
+      .bind(planId)
+      .first<{ id: number }>();
+    if (!plan) return c.json({ error: 'Plan no encontrado.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = materiaCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Datos de materia inválidos.', detalles: parsed.error.flatten() }, 400);
+    }
+    const d = parsed.data;
+    const dup = await c.env.DB.prepare(
+      `SELECT id FROM materias WHERE plan_id = ? AND numero = ? LIMIT 1`,
+    )
+      .bind(planId, d.numero)
+      .first<{ id: number }>();
+    if (dup) {
+      return c.json({ error: `Ya existe la materia N° ${d.numero} en este plan.` }, 409);
+    }
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO materias (
+         plan_id, numero, anio, regimen, campo, nombre,
+         hc_semanales, hc_totales, cantidad_docentes, nota_auditoria
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        planId,
+        d.numero,
+        d.anio,
+        d.regimen,
+        d.campo,
+        d.nombre,
+        d.hcSemanales,
+        d.hcTotales,
+        d.cantidadDocentes,
+        d.notaAuditoria ?? null,
+      )
+      .run();
+
+    await c.env.DB.prepare(
+      `UPDATE planes_estudio SET total_uc = (SELECT COUNT(*) FROM materias WHERE plan_id = ?) WHERE id = ?`,
+    )
+      .bind(planId, planId)
+      .run();
+
+    const newId = Number(res.meta.last_row_id);
+    await writeAudit(c, {
+      accion: 'ALTA_MATERIA',
+      entidad: 'materias',
+      entidadId: newId,
+      detalle: { planId, numero: d.numero, nombre: d.nombre },
+    });
+
+    return c.json({ ok: true, id: newId }, 201);
+  });
+
+  app.put('/api/admin/materias/:id', requirePlanManage, async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM materias WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Materia no encontrada.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = materiaUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Datos inválidos.', detalles: parsed.error.flatten() }, 400);
+    }
+    const d = parsed.data;
+
+    await c.env.DB.prepare(
+      `UPDATE materias
+       SET numero = ?, anio = ?, regimen = ?, campo = ?, nombre = ?,
+           hc_semanales = ?, hc_totales = ?, cantidad_docentes = ?, nota_auditoria = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        d.numero ?? existing.numero,
+        d.anio ?? existing.anio,
+        d.regimen ?? existing.regimen,
+        d.campo ?? existing.campo,
+        d.nombre ?? existing.nombre,
+        d.hcSemanales ?? existing.hc_semanales,
+        d.hcTotales ?? existing.hc_totales,
+        d.cantidadDocentes ?? existing.cantidad_docentes,
+        d.notaAuditoria !== undefined ? d.notaAuditoria : existing.nota_auditoria,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_MATERIA',
+      entidad: 'materias',
+      entidadId: id,
+      detalle: { nombre: d.nombre ?? existing.nombre },
+    });
+
+    return c.json({ ok: true, id });
+  });
+
+  app.delete('/api/admin/materias/:id', requirePlanManage, async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(
+      `SELECT id, plan_id, nombre FROM materias WHERE id = ? LIMIT 1`,
+    )
+      .bind(id)
+      .first<{ id: number; plan_id: number; nombre: string }>();
+    if (!existing) return c.json({ error: 'Materia no encontrada.' }, 404);
+
+    const cals = await c.env.DB.prepare(`SELECT COUNT(*) AS c FROM calificaciones WHERE materia_id = ?`)
+      .bind(id)
+      .first<{ c: number }>();
+    if ((cals?.c ?? 0) > 0) {
+      return c.json(
+        { error: 'No se puede eliminar una materia que tiene calificaciones registradas.' },
+        409,
+      );
+    }
+
+    await c.env.DB.prepare(`DELETE FROM materias WHERE id = ?`).bind(id).run();
+    await c.env.DB.prepare(
+      `UPDATE planes_estudio SET total_uc = (SELECT COUNT(*) FROM materias WHERE plan_id = ?) WHERE id = ?`,
+    )
+      .bind(existing.plan_id, existing.plan_id)
+      .run();
+
+    await writeAudit(c, {
+      accion: 'BAJA_MATERIA',
+      entidad: 'materias',
+      entidadId: id,
+      detalle: { planId: existing.plan_id, nombre: existing.nombre },
+    });
+
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/admin/materias/:materiaId/correlatividades', requirePlanManage, async (c) => {
+    const materiaId = Number.parseInt(c.req.param('materiaId'), 10);
+    const mat = await c.env.DB.prepare(`SELECT id, plan_id FROM materias WHERE id = ? LIMIT 1`)
+      .bind(materiaId)
+      .first<{ id: number; plan_id: number }>();
+    if (!mat) return c.json({ error: 'Materia no encontrada.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = correlCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Regla de correlatividad inválida.' }, 400);
+    }
+    const d = parsed.data;
+    const isAnioRule = d.tipo.startsWith('ANIO_COMPLETO');
+    if (isAnioRule && !d.requiereAnio) {
+      return c.json({ error: 'Indicá el año requerido (1, 2 o 3).' }, 400);
+    }
+    if (!isAnioRule && !d.requiereMateriaId) {
+      return c.json({ error: 'Indicá la materia correlativa requerida.' }, 400);
+    }
+    if (!isAnioRule && d.requiereMateriaId === materiaId) {
+      return c.json({ error: 'Una materia no puede ser correlativa de sí misma.' }, 400);
+    }
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO correlatividades (plan_id, materia_id, tipo, requiere_materia_id, requiere_anio)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        mat.plan_id,
+        materiaId,
+        d.tipo,
+        isAnioRule ? null : d.requiereMateriaId ?? null,
+        isAnioRule ? d.requiereAnio ?? null : null,
+      )
+      .run();
+
+    const newId = Number(res.meta.last_row_id);
+    await writeAudit(c, {
+      accion: 'ALTA_CORRELATIVIDAD',
+      entidad: 'correlatividades',
+      entidadId: newId,
+      detalle: { materiaId, tipo: d.tipo },
+    });
+
+    return c.json({ ok: true, id: newId }, 201);
+  });
+
+  app.delete('/api/admin/correlatividades/:id', requirePlanManage, async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    await c.env.DB.prepare(`DELETE FROM correlatividades WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_CORRELATIVIDAD',
+      entidad: 'correlatividades',
+      entidadId: id,
+    });
+    return c.json({ ok: true });
+  });
+
+  /* ================================================================ */
+  /* 3. ABM COMPLETO DE USUARIOS                                      */
+  /* ================================================================ */
+  app.post('/api/admin/usuarios', requirePermission('usuarios:gestionar'), async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = usuarioCreateSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Datos de usuario inválidos.', detalles: parsed.error.flatten() }, 400);
+    }
+    const d = parsed.data;
+    const email = d.email.toLowerCase();
+    const dup = await c.env.DB.prepare(`SELECT id FROM usuarios WHERE LOWER(email) = ? LIMIT 1`)
+      .bind(email)
+      .first<{ id: number }>();
+    if (dup) return c.json({ error: `Ya existe un usuario con el correo "${email}".` }, 409);
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, ?, ?)`,
+    )
+      .bind(email, d.nombre, d.rol, d.activo ? 1 : 0)
+      .run();
+    const newId = Number(res.meta.last_row_id);
+
+    if (d.rol === 'DOCENTE') {
+      const parts = d.nombre.trim().split(/\s+/);
+      const apellido = parts.length > 1 ? parts[parts.length - 1] : d.nombre;
+      const nombre = parts.length > 1 ? parts.slice(0, -1).join(' ') : d.nombre;
+      await c.env.DB.prepare(
+        `INSERT OR IGNORE INTO docentes_perfil (usuario_id, apellido, nombre, email_contacto)
+         VALUES (?, ?, ?, ?)`,
+      )
+        .bind(newId, apellido, nombre, email)
+        .run();
+    }
+
+    await writeAudit(c, {
+      accion: 'ALTA_USUARIO',
+      entidad: 'usuarios',
+      entidadId: newId,
+      detalle: { email, rol: d.rol },
+    });
+
+    return c.json({ ok: true, id: newId }, 201);
+  });
+
+  app.put('/api/admin/usuarios/:id', requirePermission('usuarios:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM usuarios WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Usuario no encontrado.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = usuarioUpdateSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'Datos inválidos.' }, 400);
+    const d = parsed.data;
+
+    const currentUser = c.get('user')!;
+    if (currentUser.userId === id && d.activo === false) {
+      return c.json({ error: 'No podés desactivar tu propia cuenta de administrador.' }, 400);
+    }
+
+    await c.env.DB.prepare(
+      `UPDATE usuarios
+       SET email = ?, nombre = ?, rol = ?, activo = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE id = ?`,
+    )
+      .bind(
+        (d.email ?? String(existing.email)).toLowerCase(),
+        d.nombre ?? existing.nombre,
+        d.rol ?? existing.rol,
+        d.activo !== undefined ? (d.activo ? 1 : 0) : existing.activo,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_USUARIO',
+      entidad: 'usuarios',
+      entidadId: id,
+      detalle: { rol: d.rol ?? existing.rol },
+    });
+
+    return c.json({ ok: true, id });
+  });
+
+  app.delete('/api/admin/usuarios/:id', requirePermission('usuarios:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const currentUser = c.get('user')!;
+    if (currentUser.userId === id) {
+      return c.json({ error: 'No podés eliminar tu propia cuenta.' }, 400);
+    }
+    const existing = await c.env.DB.prepare(`SELECT id, email FROM usuarios WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<{ id: number; email: string }>();
+    if (!existing) return c.json({ error: 'Usuario no encontrado.' }, 404);
+
+    await c.env.DB.prepare(`DELETE FROM usuarios WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_USUARIO',
+      entidad: 'usuarios',
+      entidadId: id,
+      detalle: { email: existing.email },
+    });
+
+    return c.json({ ok: true });
+  });
+
+  /* ================================================================ */
+  /* 4. ABM COMPLETO DE CÁTEDRAS + LISTADO DE DOCENTES                */
+  /* ================================================================ */
+  app.get(
+    '/api/admin/docentes',
+    requireAnyPermission(['catedras:administrar', 'mesas:gestionar', 'catedras:ver']),
+    async (c) => {
+      const { results } = await c.env.DB.prepare(
+        `SELECT dp.id, dp.usuario_id, dp.apellido, dp.nombre, dp.titulo_habilitante, u.email
+         FROM docentes_perfil dp
+         JOIN usuarios u ON u.id = dp.usuario_id
+         WHERE u.activo = 1
+         ORDER BY dp.apellido ASC, dp.nombre ASC`,
+      ).all();
+      return c.json({
+        docentes: (results ?? []).map((r) => {
+          const row = r as Record<string, unknown>;
+          return {
+            id: row.id,
+            usuarioId: row.usuario_id,
+            apellido: row.apellido,
+            nombre: row.nombre,
+            nombreCompleto: `${row.apellido}, ${row.nombre}`,
+            tituloHabilitante: row.titulo_habilitante ?? null,
+            email: row.email,
+          };
+        }),
+      });
+    },
+  );
+
+  app.put('/api/admin/catedras/:id', requirePermission('catedras:administrar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM catedras WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Cátedra no encontrada.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = catedraUpdateSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'Datos de cátedra inválidos.' }, 400);
+    const d = parsed.data;
+
+    await c.env.DB.prepare(
+      `UPDATE catedras
+       SET ciclo_lectivo = ?, cuatrimestre = ?, comision = ?,
+           horario = ?, aula = ?, classroom_code = ?, activa = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        d.cicloLectivo ?? existing.ciclo_lectivo,
+        d.cuatrimestre ?? existing.cuatrimestre,
+        d.comision ?? existing.comision,
+        d.horario !== undefined ? d.horario : existing.horario,
+        d.aula !== undefined ? d.aula : existing.aula,
+        d.classroomCode !== undefined ? d.classroomCode : existing.classroom_code,
+        d.activa !== undefined ? (d.activa ? 1 : 0) : existing.activa,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_CATEDRA',
+      entidad: 'catedras',
+      entidadId: id,
+    });
+
+    return c.json({ ok: true, id });
+  });
+
+  app.delete('/api/admin/catedras/:id', requirePermission('catedras:administrar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT id FROM catedras WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<{ id: number }>();
+    if (!existing) return c.json({ error: 'Cátedra no encontrada.' }, 404);
+
+    await c.env.DB.prepare(`DELETE FROM catedras WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_CATEDRA',
+      entidad: 'catedras',
+      entidadId: id,
+    });
+
+    return c.json({ ok: true });
+  });
+
+  /* ================================================================ */
+  /* 5. COMPLETAR ABM DE ESTUDIANTES, VENTANAS Y MESAS                */
+  /* ================================================================ */
+  app.put('/api/secretaria/estudiantes/:id', requirePermission('estudiantes:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM estudiantes WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Estudiante no encontrado.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = estudianteUpdateSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'Datos de estudiante inválidos.' }, 400);
+    const d = parsed.data;
+
+    await c.env.DB.prepare(
+      `UPDATE estudiantes
+       SET dni = ?, apellido = ?, nombre = ?, email_contacto = ?, telefono = ?,
+           condicion_ingreso = ?, trayecto_introductorio = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+       WHERE id = ?`,
+    )
+      .bind(
+        d.dni ? d.dni.replace(/\D/g, '') : existing.dni,
+        d.apellido ?? existing.apellido,
+        d.nombre ?? existing.nombre,
+        d.emailContacto !== undefined ? d.emailContacto : existing.email_contacto,
+        d.telefono !== undefined ? d.telefono : existing.telefono,
+        d.condicionIngreso ?? existing.condicion_ingreso,
+        d.trayectoIntroductorio !== undefined
+          ? d.trayectoIntroductorio
+            ? 1
+            : 0
+          : existing.trayecto_introductorio,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_ESTUDIANTE',
+      entidad: 'estudiantes',
+      entidadId: id,
+    });
+
+    return c.json({ ok: true, id });
+  });
+
+  app.delete(
+    '/api/secretaria/estudiantes/:id',
+    requirePermission('estudiantes:gestionar'),
+    async (c) => {
+      const id = Number.parseInt(c.req.param('id'), 10);
+      const existing = await c.env.DB.prepare(
+        `SELECT id, dni, apellido, nombre FROM estudiantes WHERE id = ? LIMIT 1`,
+      )
+        .bind(id)
+        .first<{ id: number; dni: string; apellido: string; nombre: string }>();
+      if (!existing) return c.json({ error: 'Estudiante no encontrado.' }, 404);
+
+      await c.env.DB.prepare(`DELETE FROM estudiantes WHERE id = ?`).bind(id).run();
+      await writeAudit(c, {
+        accion: 'BAJA_ESTUDIANTE',
+        entidad: 'estudiantes',
+        entidadId: id,
+        detalle: { dni: existing.dni, nombre: `${existing.apellido}, ${existing.nombre}` },
+      });
+
+      return c.json({ ok: true });
+    },
+  );
+
+  app.delete('/api/secretaria/ventanas/:id', requirePermission('ventanas:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    await c.env.DB.prepare(`DELETE FROM ventanas_inscripcion WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_VENTANA_INSCRIPCION',
+      entidad: 'ventanas_inscripcion',
+      entidadId: id,
+    });
+    return c.json({ ok: true });
+  });
+
+  app.put('/api/secretaria/mesas/:id', requirePermission('mesas:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    const existing = await c.env.DB.prepare(`SELECT * FROM mesas_final WHERE id = ? LIMIT 1`)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Mesa de final no encontrada.' }, 404);
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = mesaUpdateSchema.safeParse(body);
+    if (!parsed.success) return c.json({ error: 'Datos de mesa inválidos.' }, 400);
+    const d = parsed.data;
+
+    await c.env.DB.prepare(
+      `UPDATE mesas_final SET llamado = ?, fecha = ?, hora = ?, aula = ?, estado = ? WHERE id = ?`,
+    )
+      .bind(
+        d.llamado ?? existing.llamado,
+        d.fecha ?? existing.fecha,
+        d.hora !== undefined ? d.hora : existing.hora,
+        d.aula !== undefined ? d.aula : existing.aula,
+        d.estado ?? existing.estado,
+        id,
+      )
+      .run();
+
+    await writeAudit(c, {
+      accion: 'MODIFICACION_MESA_FINAL',
+      entidad: 'mesas_final',
+      entidadId: id,
+    });
+    return c.json({ ok: true, id });
+  });
+
+  app.delete('/api/secretaria/mesas/:id', requirePermission('mesas:gestionar'), async (c) => {
+    const id = Number.parseInt(c.req.param('id'), 10);
+    await c.env.DB.prepare(`DELETE FROM mesas_final WHERE id = ?`).bind(id).run();
+    await writeAudit(c, {
+      accion: 'BAJA_MESA_FINAL',
+      entidad: 'mesas_final',
+      entidadId: id,
+    });
+    return c.json({ ok: true });
+  });
+}

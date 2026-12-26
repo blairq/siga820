@@ -15,6 +15,10 @@ import {
   ChevronRight,
   ToggleLeft,
   ToggleRight,
+  Plus,
+  Edit3,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -90,6 +94,17 @@ export function SecretariaView({ activeSection, notify }: Props) {
   const [excEstId, setExcEstId] = useState<string>('');
   const [excCatId, setExcCatId] = useState<string>('');
   const [excMotivo, setExcMotivo] = useState<string>('');
+
+  // ABM Estudiante modal
+  const [estModalOpen, setEstModalOpen] = useState(false);
+  const [editingEstId, setEditingEstId] = useState<number | null>(null);
+  const [eDni, setEDni] = useState('');
+  const [eApellido, setEApellido] = useState('');
+  const [eNombre, setENombre] = useState('');
+  const [eEmail, setEEmail] = useState('');
+  const [ePlanCodigo, setEPlanCodigo] = useState('');
+  const [eCohorte, setECohorte] = useState(String(new Date().getFullYear()));
+  const [savingEst, setSavingEst] = useState(false);
 
   const loadStats = useCallback(async () => {
     try {
@@ -339,14 +354,33 @@ export function SecretariaView({ activeSection, notify }: Props) {
                 Emití constancias oficiales o autorizá inscripciones por excepción auditadas.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setExcOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97706] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B45309]"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Inscripción por excepción
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingEstId(null);
+                  setEDni('');
+                  setEApellido('');
+                  setENombre('');
+                  setEEmail('');
+                  setEPlanCodigo(planes[0]?.codigo ?? '');
+                  setECohorte(String(new Date().getFullYear()));
+                  setEstModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F2744] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-[#0D9488]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Nuevo estudiante
+              </button>
+              <button
+                type="button"
+                onClick={() => setExcOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97706] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#B45309]"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Inscripción por excepción
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2.5">
@@ -424,6 +458,38 @@ export function SecretariaView({ activeSection, notify }: Props) {
                               <FileText className="h-3 w-3" /> Emitir
                             </button>
                           ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingEstId(e.id);
+                              setEDni(e.dni);
+                              setEApellido(e.apellido);
+                              setENombre(e.nombre);
+                              setEEmail(e.emailContacto ?? '');
+                              setEstModalOpen(true);
+                            }}
+                            className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                            aria-label="Editar estudiante"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar al estudiante "${e.apellido}, ${e.nombre}" (DNI ${e.dni})?`)) return;
+                              try {
+                                await apiFetch(`/api/secretaria/estudiantes/${e.id}`, { method: 'DELETE' });
+                                notify('Estudiante eliminado.', 'info');
+                                await loadEstudiantes();
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Error eliminando estudiante', 'error');
+                              }
+                            }}
+                            className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                            aria-label="Eliminar estudiante"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -432,6 +498,147 @@ export function SecretariaView({ activeSection, notify }: Props) {
               </tbody>
             </table>
           </div>
+
+          {estModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+              <form
+                onSubmit={async (ev) => {
+                  ev.preventDefault();
+                  setSavingEst(true);
+                  try {
+                    if (editingEstId) {
+                      await apiFetch(`/api/secretaria/estudiantes/${editingEstId}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          dni: eDni.trim(),
+                          apellido: eApellido.trim(),
+                          nombre: eNombre.trim(),
+                          emailContacto: eEmail.trim() || null,
+                        }),
+                      });
+                      notify('Estudiante actualizado.', 'success');
+                    } else {
+                      await apiFetch('/api/secretaria/estudiantes', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          dni: eDni.trim(),
+                          apellido: eApellido.trim(),
+                          nombre: eNombre.trim(),
+                          emailContacto: eEmail.trim() || null,
+                          planCodigo: ePlanCodigo || undefined,
+                          cohorte: Number(eCohorte) || new Date().getFullYear(),
+                        }),
+                      });
+                      notify('Estudiante dado de alta.', 'success');
+                    }
+                    setEstModalOpen(false);
+                    await loadEstudiantes();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Error guardando estudiante', 'error');
+                  } finally {
+                    setSavingEst(false);
+                  }
+                }}
+                className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-display text-base font-bold">
+                    {editingEstId ? 'Editar Estudiante' : 'Nuevo Estudiante'}
+                  </h4>
+                  <button type="button" onClick={() => setEstModalOpen(false)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">DNI *</label>
+                    <input
+                      type="text"
+                      value={eDni}
+                      onChange={(ev) => setEDni(ev.target.value)}
+                      required
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Correo (opcional)</label>
+                    <input
+                      type="email"
+                      value={eEmail}
+                      onChange={(ev) => setEEmail(ev.target.value)}
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Apellido *</label>
+                    <input
+                      type="text"
+                      value={eApellido}
+                      onChange={(ev) => setEApellido(ev.target.value)}
+                      required
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Nombre *</label>
+                    <input
+                      type="text"
+                      value={eNombre}
+                      onChange={(ev) => setENombre(ev.target.value)}
+                      required
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                {!editingEstId && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">Carrera inicial</label>
+                      <select
+                        value={ePlanCodigo}
+                        onChange={(ev) => setEPlanCodigo(ev.target.value)}
+                        className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                      >
+                        <option value="">Sin asignar aún</option>
+                        {planes.map((p) => (
+                          <option key={p.codigo} value={p.codigo}>
+                            {p.nombreCorto}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">Cohorte</label>
+                      <input
+                        type="number"
+                        value={eCohorte}
+                        onChange={(ev) => setECohorte(ev.target.value)}
+                        className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEstModalOpen(false)}
+                    className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEst}
+                    className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
           <div className="flex items-center justify-between pt-2 text-xs text-[var(--text-muted)]">
             <span>Página {page} de {totalPages}</span>

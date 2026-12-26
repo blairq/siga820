@@ -12,10 +12,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Terminal,
-  Archive,
+  Plus,
+  Edit3,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { apiFetch, formatBytes, PlanResumen, ROL_LABELS, RolUsuario } from '../lib/api';
 import { RbacMatrixView } from '../components/RbacMatrixView';
+import { PlanesAbmView } from '../components/PlanesAbmView';
 
 interface UsuarioRow {
   id: number;
@@ -97,9 +101,18 @@ const CHUNK_ESTUDIANTES = 50;
 
 export function AdminView({ activeSection, notify }: Props) {
   const [usuarios, setUsuarios] = useState<UsuarioRow[]>([]);
-  const [planesVigentes, setPlanesVigentes] = useState<PlanResumen[]>([]);
-  const [planesHistoricos, setPlanesHistoricos] = useState<PlanResumen[]>([]);
+  const [, setPlanesVigentes] = useState<PlanResumen[]>([]);
+  const [, setPlanesHistoricos] = useState<PlanResumen[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // ABM Usuario modal
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [editingUserId, setEditingUserId] = useState<number | null>(null);
+  const [uNombre, setUNombre] = useState('');
+  const [uEmail, setUEmail] = useState('');
+  const [uRol, setURol] = useState<RolUsuario>('DOCENTE');
+  const [uActivo, setUActivo] = useState(true);
+  const [savingUser, setSavingUser] = useState(false);
 
   // Seed Data Manual Uploader state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -537,81 +550,8 @@ make seed-from-zip
         </div>
       )}
 
-      {/* === PESTAÑA: PLANES DE ESTUDIO (5 VIGENTES + 4 HISTÓRICOS) === */}
-      {activeSection === 'planes' && (
-        <div className="space-y-6">
-          <div>
-            <h3 className="font-display text-xl font-bold">5 Planes Vigentes Verificados</h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Contrastados directamente contra los 5 PDFs oficiales del Ministerio de Educación de Chubut.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {planesVigentes.map((p) => (
-              <div key={p.codigo} className="siga-card overflow-hidden">
-                <div className="relative h-36 bg-[#0F2744]">
-                  {p.imagenPortada && (
-                    <img
-                      src={p.imagenPortada}
-                      alt={p.nombre}
-                      className="h-full w-full object-cover"
-                    />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#08121E]/85 via-transparent to-transparent" />
-                  <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-[10px] font-bold text-[#0F2744]">
-                    {p.codigo}
-                  </span>
-                </div>
-                <div className="p-4">
-                  <h4 className="font-display text-base font-bold leading-snug">{p.nombre}</h4>
-                  <p className="mt-1 text-xs text-[var(--text-muted)]">{p.normativa}</p>
-                  <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] font-semibold">
-                    <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5">
-                      {p.totalUC} UC
-                    </span>
-                    <span className="rounded bg-[var(--brand-soft)] px-2 py-0.5">
-                      {p.totalHC} HC / {p.totalHR} HR
-                    </span>
-                    {p.tieneParejaPedagogica && (
-                      <span className="rounded bg-violet-500/15 px-2 py-0.5 text-violet-700 dark:text-violet-300">
-                        Pareja pedagógica
-                      </span>
-                    )}
-                    {p.tieneTripleEje && (
-                      <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
-                        Triple eje
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="siga-card p-5">
-            <h4 className="flex items-center gap-2 font-display text-base font-bold">
-              <Archive className="h-4 w-4 text-[var(--text-muted)]" />
-              4 Planes Históricos (Modo Archivo)
-            </h4>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {planesHistoricos.map((h) => (
-                <div
-                  key={h.codigo}
-                  className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 px-3.5 py-2.5 text-xs"
-                >
-                  <div>
-                    <p className="font-semibold">{h.nombre}</p>
-                    <p className="font-mono text-[10px] text-[var(--text-muted)]">{h.codigo}</p>
-                  </div>
-                  <span className="rounded-full bg-slate-500/12 px-2.5 py-0.5 font-mono text-[10px] font-semibold">
-                    {h.totalUC} UC
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* === PESTAÑA: PLANES DE ESTUDIO (ABM CLICKEABLE DE PLANES, MATERIAS Y CORRELATIVIDADES) === */}
+      {activeSection === 'planes' && <PlanesAbmView canEdit={true} notify={notify} />}
 
       {/* === PESTAÑA: RESPALDOS / DRIVE FUSE === */}
       {activeSection === 'backups' && (
@@ -664,17 +604,33 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
       {/* === PESTAÑA: USUARIOS Y ROLES (default 'inicio' / 'usuarios') === */}
       {(activeSection === 'inicio' || activeSection === 'usuarios') && (
         <div className="siga-card p-5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Users className="h-5 w-5 text-[var(--accent)]" />
               <div>
                 <h3 className="font-display text-lg font-bold">Usuarios y Roles ({usuarios.length})</h3>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Control RBAC estricto sobre cuentas @isettrelew.edu.ar y isfd820@chubut.edu.ar
+                  ABM completo sobre cuentas institucionales @isettrelew.edu.ar y isfd820@chubut.edu.ar
                 </p>
               </div>
             </div>
-            {loading && <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />}
+            <div className="flex items-center gap-2">
+              {loading && <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingUserId(null);
+                  setUNombre('');
+                  setUEmail('');
+                  setURol('DOCENTE');
+                  setUActivo(true);
+                  setUserModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-[#0D9488]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Nuevo Usuario
+              </button>
+            </div>
           </div>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -682,15 +638,23 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                 <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                   <th className="py-2 pr-3">Nombre</th>
                   <th className="py-2 pr-3">Correo</th>
-                  <th className="py-2 text-right">Rol</th>
+                  <th className="py-2 pr-3">Rol</th>
+                  <th className="py-2 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody>
                 {usuarios.map((u) => (
                   <tr key={u.id} className="border-b border-[var(--border)]/60">
-                    <td className="py-2.5 pr-3 font-semibold">{u.nombre}</td>
+                    <td className="py-2.5 pr-3 font-semibold">
+                      {u.nombre}
+                      {!u.activo && (
+                        <span className="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold text-rose-600">
+                          Inactivo
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2.5 pr-3 font-mono text-[11px] text-[var(--text-muted)]">{u.email}</td>
-                    <td className="py-2.5 text-right">
+                    <td className="py-2.5 pr-3">
                       <select
                         value={u.rol}
                         onChange={(e) => handleRoleChange(u.id, e.target.value as RolUsuario)}
@@ -701,11 +665,156 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                         ))}
                       </select>
                     </td>
+                    <td className="py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingUserId(u.id);
+                            setUNombre(u.nombre);
+                            setUEmail(u.email);
+                            setURol(u.rol);
+                            setUActivo(Boolean(u.activo));
+                            setUserModalOpen(true);
+                          }}
+                          className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                          aria-label="Editar usuario"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`¿Eliminar al usuario "${u.nombre}" (${u.email})?`)) return;
+                            try {
+                              await apiFetch(`/api/admin/usuarios/${u.id}`, { method: 'DELETE' });
+                              notify('Usuario eliminado.', 'info');
+                              await loadData();
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Error eliminando usuario', 'error');
+                            }
+                          }}
+                          className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                          aria-label="Eliminar usuario"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          {userModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingUser(true);
+                  try {
+                    if (editingUserId) {
+                      await apiFetch(`/api/admin/usuarios/${editingUserId}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          nombre: uNombre.trim(),
+                          email: uEmail.trim(),
+                          rol: uRol,
+                          activo: uActivo,
+                        }),
+                      });
+                      notify('Usuario actualizado.', 'success');
+                    } else {
+                      await apiFetch('/api/admin/usuarios', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          nombre: uNombre.trim(),
+                          email: uEmail.trim(),
+                          rol: uRol,
+                          activo: uActivo,
+                        }),
+                      });
+                      notify('Usuario creado correctamente.', 'success');
+                    }
+                    setUserModalOpen(false);
+                    await loadData();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Error guardando usuario', 'error');
+                  } finally {
+                    setSavingUser(false);
+                  }
+                }}
+                className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-display text-base font-bold">
+                    {editingUserId ? 'Editar Usuario' : 'Nuevo Usuario Institucional'}
+                  </h4>
+                  <button type="button" onClick={() => setUserModalOpen(false)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Nombre completo *</label>
+                  <input
+                    type="text"
+                    value={uNombre}
+                    onChange={(e) => setUNombre(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Correo electrónico *</label>
+                  <input
+                    type="email"
+                    value={uEmail}
+                    onChange={(e) => setUEmail(e.target.value)}
+                    required
+                    placeholder="nombre@isettrelew.edu.ar"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Rol</label>
+                  <select
+                    value={uRol}
+                    onChange={(e) => setURol(e.target.value as RolUsuario)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  >
+                    {(Object.keys(ROL_LABELS) as RolUsuario[]).map((r) => (
+                      <option key={r} value={r}>{ROL_LABELS[r]}</option>
+                    ))}
+                  </select>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={uActivo}
+                    onChange={(e) => setUActivo(e.target.checked)}
+                  />
+                  Cuenta activa
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUserModalOpen(false)}
+                    className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingUser}
+                    className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
     </div>

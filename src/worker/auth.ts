@@ -15,6 +15,8 @@ import {
   type RolUsuario,
   type SessionPayload,
 } from './env';
+import { ensureGoogleCalendarSyncTable, syncUserGoogleCalendar } from './gcal-sync';
+import { encryptSecretToken } from './token-crypto';
 
 export const SESSION_COOKIE_NAME = 'siga820_session';
 export const OAUTH_STATE_COOKIE_NAME = 'siga820_oauth_state';
@@ -229,6 +231,38 @@ export const sessionMiddleware: MiddlewareHandler<{ Bindings: Env; Variables: Ap
   try {
     const secret = getSessionSecret(c.env);
     const payload = await verifySessionToken(rawCookie, secret);
+    if (!payload) {
+      c.set('user', null);
+      await next();
+      return;
+    }
+
+    // Revocación en tiempo real: verificar si el usuario sigue activo y sincronizar su rol actual
+    if (payload.userId > 0) {
+      try {
+        const dbUser = await c.env.DB.prepare(
+          `SELECT rol, activo FROM usuarios WHERE id = ? LIMIT 1`,
+        )
+          .bind(payload.userId)
+          .first<{ rol: RolUsuario; activo: number }>();
+
+        if (!dbUser || dbUser.activo !== 1) {
+          clearSessionCookie(c);
+          c.set('user', null);
+          await next();
+          return;
+        }
+        payload.rol = dbUser.rol;
+      } catch {
+        // Si la tabla usuarios aún no existe (instalación inicial), permitimos sesión ADMIN local
+        if (payload.rol !== 'ADMIN') {
+          c.set('user', null);
+          await next();
+          return;
+        }
+      }
+    }
+
     c.set('user', payload);
   } catch {
     c.set('user', null);
@@ -389,6 +423,76 @@ function resolveGoogleRedirectUri(c: Context<{ Bindings: Env; Variables: AppVars
   return `${origin}/api/auth/google/callback`;
 }
 
+const localAdminLoginSchema = z.object({
+  email: z.string().trim().min(3).max(180),
+  password: z.string().min(4).max(200),
+});
+
+const LOCAL_ADMIN_DEFAULT_EMAIL = 'admin.local@isettrelew.edu.ar';
+const LOCAL_ADMIN_BOOTSTRAP_PASS = 'siga820-admin';
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_FAILURES = 5;
+const failedAdminLogins = new Map<string, { count: number; resetAt: number }>();
+
+async function verifyPbkdf2Hash(password: string, encoded: string): Promise<boolean> {
+  // Formato: pbkdf2:<iterations>:<saltHex>:<hashHex>
+  const parts = encoded.split(':');
+  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
+  const iterations = Number.parseInt(parts[1], 10);
+  if (!Number.isFinite(iterations) || iterations < 10000) return false;
+  const fromHex = (hex: string): Uint8Array | null => {
+    if (hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+    const out = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  };
+  const salt = fromHex(parts[2]);
+  const expected = fromHex(parts[3]);
+  if (!salt || !expected) return false;
+  const keyMat = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(password),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits'],
+  );
+  const derived = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: salt.slice().buffer, iterations, hash: 'SHA-256' },
+      keyMat,
+      expected.byteLength * 8,
+    ),
+  );
+  return timingSafeEqual(derived, expected);
+}
+
+async function verifyLocalAdminCredentials(
+  email: string,
+  password: string,
+  env: Env,
+): Promise<{ valid: boolean; usingDefaultPassword: boolean; adminEmail: string }> {
+  const adminEmail = (env.LOCAL_ADMIN_EMAIL?.trim() || LOCAL_ADMIN_DEFAULT_EMAIL).toLowerCase();
+  if (email.trim().toLowerCase() !== adminEmail) {
+    return { valid: false, usingDefaultPassword: false, adminEmail };
+  }
+
+  const configuredHash = env.LOCAL_ADMIN_PASSWORD_HASH?.trim();
+  if (configuredHash) {
+    const ok = await verifyPbkdf2Hash(password, configuredHash);
+    return { valid: ok, usingDefaultPassword: false, adminEmail };
+  }
+
+  const configuredPass = env.LOCAL_ADMIN_PASSWORD?.trim();
+  const expectedPass = configuredPass || LOCAL_ADMIN_BOOTSTRAP_PASS;
+  const usingDefaultPassword = !configuredPass;
+  const a = await crypto.subtle.digest('SHA-256', textEncoder.encode(password));
+  const b = await crypto.subtle.digest('SHA-256', textEncoder.encode(expectedPass));
+  const valid = timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+  return { valid, usingDefaultPassword, adminEmail };
+}
+
 export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>): void {
   // GET /api/auth/me
   app.get('/api/auth/me', async (c) => {
@@ -397,7 +501,12 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
     if (!user) {
       return c.json({ authenticated: false, authMode, user: null }, 200);
     }
-    const permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, user.rol));
+    let permisos: string[];
+    try {
+      permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, user.rol));
+    } catch {
+      permisos = user.rol === 'ADMIN' ? [...ALL_PERMISO_CODIGOS] : [];
+    }
     return c.json({
       authenticated: true,
       authMode,
@@ -408,6 +517,113 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
         rol: user.rol,
         nombre: user.nombre,
         readOnly: user.rol === 'AUDITORIA',
+        permisos,
+      },
+    });
+  });
+
+  // POST /api/auth/admin-local-login (acceso local de administrador independiente de Google SSO)
+  app.post('/api/auth/admin-local-login', async (c) => {
+    const ip =
+      c.req.header('cf-connecting-ip') ??
+      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ??
+      'local';
+    const now = Date.now();
+    const rate = failedAdminLogins.get(ip);
+    if (rate && rate.resetAt > now && rate.count >= RATE_LIMIT_MAX_FAILURES) {
+      c.env.SYSTEM_OPS?.writeSystemLog('warn', 'LOCAL_ADMIN_RATE_LIMITED', { ip });
+      return c.json(
+        { error: 'Demasiados intentos fallidos. Esperá 15 minutos antes de reintentar.' },
+        429,
+      );
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = localAdminLoginSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Ingresá usuario/correo y contraseña válidos.' }, 400);
+    }
+
+    const check = await verifyLocalAdminCredentials(
+      parsed.data.email,
+      parsed.data.password,
+      c.env,
+    );
+    if (!check.valid) {
+      const nextCount = rate && rate.resetAt > now ? rate.count + 1 : 1;
+      failedAdminLogins.set(ip, { count: nextCount, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      c.env.SYSTEM_OPS?.writeSystemLog('warn', 'LOCAL_ADMIN_LOGIN_FAILED', {
+        ip,
+        email: parsed.data.email,
+        attempts: nextCount,
+      });
+      return c.json({ error: 'Credenciales de administrador local inválidas.' }, 401);
+    }
+
+    failedAdminLogins.delete(ip);
+
+    // Resolver o registrar usuario en DB (si la DB ya está creada)
+    let userId = 0;
+    const nombre = 'Administrador Local (SIGA 820)';
+    let permisos: string[] = [...ALL_PERMISO_CODIGOS];
+
+    try {
+      const existing = await c.env.DB.prepare(
+        `SELECT id, nombre, rol, activo FROM usuarios WHERE LOWER(email) = ? LIMIT 1`,
+      )
+        .bind(check.adminEmail)
+        .first<DbUsuarioRow>();
+
+      if (existing) {
+        userId = existing.id;
+      } else {
+        const ins = await c.env.DB.prepare(
+          `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, 'ADMIN', 1)`,
+        )
+          .bind(check.adminEmail, nombre)
+          .run();
+        userId = Number(ins.meta.last_row_id);
+      }
+      permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, 'ADMIN'));
+      await c.env.DB.prepare(
+        `INSERT INTO auditoria (usuario_id, accion, entidad, entidad_id, detalle_json, ip_o_origen)
+         VALUES (?, 'LOGIN_ADMIN_LOCAL', 'usuarios', ?, ?, ?)`,
+      )
+        .bind(
+          userId || null,
+          String(userId),
+          JSON.stringify({ email: check.adminEmail, usingDefaultPassword: check.usingDefaultPassword }),
+          ip,
+        )
+        .run();
+    } catch {
+      // La DB puede no estar inicializada aún: permitimos ingresar al asistente de instalación
+      userId = 0;
+    }
+
+    await issueSessionCookie(c, {
+      userId,
+      email: check.adminEmail,
+      rol: 'ADMIN',
+      nombre,
+    });
+
+    c.env.SYSTEM_OPS?.writeSystemLog('info', 'LOCAL_ADMIN_LOGIN_OK', {
+      ip,
+      email: check.adminEmail,
+      usingDefaultPassword: check.usingDefaultPassword,
+    });
+
+    return c.json({
+      ok: true,
+      usingDefaultPassword: check.usingDefaultPassword,
+      user: {
+        id: userId,
+        userId,
+        email: check.adminEmail,
+        rol: 'ADMIN' as RolUsuario,
+        nombre,
+        readOnly: false,
         permisos,
       },
     });
@@ -479,6 +695,8 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
       nombre: row.nombre,
     });
 
+    const permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, row.rol));
+
     return c.json({
       ok: true,
       user: {
@@ -488,6 +706,7 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
         rol: row.rol,
         nombre: row.nombre,
         readOnly: row.rol === 'AUDITORIA',
+        permisos,
       },
     });
   });
@@ -519,11 +738,11 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
       client_id: clientId,
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: 'openid email profile',
+      scope: 'openid email profile https://www.googleapis.com/auth/calendar.app.created',
       state,
       // Obliga a Chrome/Android a mostrar selector de cuentas (evita conflicto con @gmail.com personal)
       prompt: 'select_account',
-      access_type: 'online',
+      access_type: 'offline',
       include_granted_scopes: 'true',
     });
 
@@ -580,6 +799,7 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
 
     const tokenData = (await tokenRes.json().catch(() => null)) as {
       access_token?: string;
+      refresh_token?: string;
     } | null;
 
     if (!tokenData?.access_token) {
@@ -657,6 +877,46 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
       rol: user.rol,
       nombre: user.nombre,
     });
+
+    // Integración automática en 1 clic con Google Calendar del usuario Workspace:
+    // crea "SIGA 820 — ISET N° 820" y sincroniza clases/exámenes/alertas directo a su celular.
+    if (user.rol !== 'AUDITORIA' && tokenData.access_token) {
+      try {
+        await ensureGoogleCalendarSyncTable(c.env.DB);
+        const prevSync = await c.env.DB.prepare(
+          `SELECT refresh_token, calendar_id, alarma_minutos FROM google_calendar_sync WHERE usuario_id = ? LIMIT 1`,
+        )
+          .bind(user.id)
+          .first<{ refresh_token: string | null; calendar_id: string | null; alarma_minutos: number }>();
+
+        const encryptedRefresh = tokenData.refresh_token
+          ? await encryptSecretToken(tokenData.refresh_token, c.env)
+          : null;
+
+        await c.env.DB.prepare(
+          `INSERT INTO google_calendar_sync (
+             usuario_id, google_email, refresh_token, calendar_id, alarma_minutos, mode, updated_at
+           ) VALUES (?, ?, ?, ?, ?, 'google', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+           ON CONFLICT(usuario_id) DO UPDATE SET
+             google_email = excluded.google_email,
+             refresh_token = COALESCE(excluded.refresh_token, google_calendar_sync.refresh_token),
+             mode = 'google',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`,
+        )
+          .bind(
+            user.id,
+            user.email,
+            encryptedRefresh ?? prevSync?.refresh_token ?? null,
+            prevSync?.calendar_id ?? null,
+            prevSync?.alarma_minutos ?? 30,
+          )
+          .run();
+
+        await syncUserGoogleCalendar(c.env, user.id, tokenData.access_token);
+      } catch {
+        // No bloquear el login si la API de Calendar aún no fue habilitada en Google Cloud
+      }
+    }
 
     return c.redirect('/', 302);
   });

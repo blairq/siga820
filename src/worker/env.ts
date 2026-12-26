@@ -7,6 +7,50 @@ export type RolUsuario =
 
 export type AuthMode = 'demo' | 'google';
 
+export interface FuseStatusInfo {
+  configuredPath: string | null;
+  exists: boolean;
+  writable: boolean;
+  isFuseOrCloudMount: boolean;
+  dirsReady: boolean;
+  missingDirs: string[];
+  requiredDirs: string[];
+  tmpFilesCount: number;
+  error?: string | null;
+}
+
+export interface DetectedDriveMount {
+  path: string;
+  label: string;
+  writable: boolean;
+}
+
+export interface SystemLogEntry {
+  ts: string;
+  level: 'info' | 'warn' | 'error';
+  event: string;
+  details?: Record<string, unknown>;
+}
+
+export interface SystemOpsAdapter {
+  runtime: 'node-workspace';
+  getFuseStatus(): Promise<FuseStatusInfo>;
+  detectMountedDrives(): Promise<DetectedDriveMount[]>;
+  configureFusePath(targetPath: string): Promise<{ ok: boolean; error?: string; status: FuseStatusInfo }>;
+  initializeDatabaseAndDirs(opts?: { seedDemo?: boolean }): Promise<{
+    ok: boolean;
+    error?: string;
+    createdDirs: string[];
+    migrationsApplied: string[];
+    seededPlanes: number;
+    seededDemo: boolean;
+  }>;
+  cleanupTempFiles(): Promise<{ removedFiles: number; freedBytes: number }>;
+  saveGoogleOAuthCredentials?(clientId: string, clientSecret: string): Promise<{ ok: boolean }>;
+  writeSystemLog(level: 'info' | 'warn' | 'error', event: string, details?: Record<string, unknown>): void;
+  readSystemLogs(limit?: number): Promise<SystemLogEntry[]>;
+}
+
 export interface Env {
   DB: D1Database;
   AUTH_MODE?: AuthMode | string;
@@ -16,10 +60,14 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
+  LOCAL_ADMIN_EMAIL?: string;
+  LOCAL_ADMIN_PASSWORD?: string;
+  LOCAL_ADMIN_PASSWORD_HASH?: string;
   APP_NAME?: string;
   INSTITUTION_NAME?: string;
   INSTITUTION_CITY?: string;
   DOCS_BUCKET?: R2Bucket;
+  SYSTEM_OPS?: SystemOpsAdapter;
   ASSETS?: Fetcher;
 }
 

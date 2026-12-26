@@ -16,30 +16,35 @@ export type CategoriaPermiso =
 export type NivelRiesgo = 'read' | 'write' | 'critical';
 
 export type PermisoCodigo =
-  // Académico (4)
+  // Académico (6)
   | 'trayectoria:ver_propia'
   | 'trayectoria:ver_todos'
   | 'planes:ver'
   | 'constancia:emitir'
+  | 'programas:gestionar'
+  | 'doc_academica:gestionar'
   // Inscripciones (4)
   | 'cursadas:inscribir'
   | 'finales:inscribir'
   | 'inscripciones:excepcion'
   | 'ventanas:gestionar'
-  // Docencia (4)
+  // Docencia (5)
   | 'catedras:ver'
   | 'docente_privacidad:editar'
   | 'calificaciones:cargar'
   | 'docentes_contacto:ver_completo'
+  | 'catedra_docs:gestionar'
   // Documentos (3)
   | 'documentos:subir'
   | 'documentos:ver_todos'
   | 'documentos:validar'
-  // Institucional (4)
+  // Institucional (6)
   | 'estudiantes:gestionar'
   | 'mesas:gestionar'
   | 'estadisticas:ver'
   | 'auditoria:ver'
+  | 'doc_institucional:gestionar'
+  | 'calendario_academico:gestionar'
   // Administración & Seguridad (4)
   | 'usuarios:gestionar'
   | 'catedras:administrar'
@@ -185,6 +190,22 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'read',
     esMutacion: false,
   },
+  {
+    codigo: 'programas:gestionar',
+    nombre: 'ABM programas de materias',
+    descripcion: 'Subir, actualizar o dar de baja programas oficiales de unidades curriculares.',
+    categoria: 'academico',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'doc_academica:gestionar',
+    nombre: 'Documentación académica',
+    descripcion: 'Publicar y administrar documentación académica (diseños, guías, normativas de carrera).',
+    categoria: 'academico',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Inscripciones
   {
@@ -253,6 +274,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'read',
     esMutacion: false,
   },
+  {
+    codigo: 'catedra_docs:gestionar',
+    nombre: 'Subir documentación de cátedra',
+    descripcion: 'Subir y administrar materiales de cátedra (PDF, imágenes y enlaces YouTube).',
+    categoria: 'docencia',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Documentos
   {
@@ -313,6 +342,22 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'read',
     esMutacion: false,
   },
+  {
+    codigo: 'doc_institucional:gestionar',
+    nombre: 'Documentación institucional',
+    descripcion: 'Publicar y administrar reglamentos, RAM, resoluciones y formularios institucionales.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
+    codigo: 'calendario_academico:gestionar',
+    nombre: 'Calendario académico',
+    descripcion: 'Crear, editar y eliminar eventos del calendario académico institucional.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Administración & Seguridad
   {
@@ -369,11 +414,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'catedras:ver',
     'docente_privacidad:editar',
     'calificaciones:cargar',
+    'catedra_docs:gestionar',
   ],
   SECRETARIA: [
     'trayectoria:ver_todos',
     'planes:ver',
     'constancia:emitir',
+    'programas:gestionar',
+    'doc_academica:gestionar',
     'cursadas:inscribir',
     'finales:inscribir',
     'inscripciones:excepcion',
@@ -381,6 +429,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'catedras:ver',
     'calificaciones:cargar',
     'docentes_contacto:ver_completo',
+    'catedra_docs:gestionar',
     'documentos:subir',
     'documentos:ver_todos',
     'documentos:validar',
@@ -388,6 +437,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'mesas:gestionar',
     'estadisticas:ver',
     'auditoria:ver',
+    'doc_institucional:gestionar',
+    'calendario_academico:gestionar',
   ],
   ADMIN: ALL_PERMISO_CODIGOS,
   AUDITORIA: [

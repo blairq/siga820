@@ -39,8 +39,14 @@ import {
   sessionMiddleware,
 } from './auth';
 import { getAuthMode, type AppVars, type Env, type RolUsuario } from './env';
+import { registerDocsCalendarRoutes } from './docs-calendar-routes';
+import { registerSetupRoutes } from './setup-routes';
+import { registerAbmRoutes } from './abm-routes';
+import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
+import { syncUserGoogleCalendar } from './gcal-sync';
+import { SECURITY_LIMITS } from './file-security';
 
-const MAX_PDF_BYTES = 6 * 1024 * 1024; // 6 MB
+const MAX_PDF_BYTES = SECURITY_LIMITS.maxPdfBytes; // 5 MB
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
 
 const ALL_TABLES = [
@@ -61,6 +67,14 @@ const ALL_TABLES = [
   'calificaciones',
   'documentos_estudiante',
   'rbac_rol_permisos',
+  'programas_materia',
+  'catedra_documentos',
+  'documentos_portal',
+  'calendario_academico',
+  'catedra_horarios',
+  'catedra_notas',
+  'calendario_feeds',
+  'google_calendar_sync',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -671,7 +685,25 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   app.use(
     '/api/*',
     cors({
-      origin: (origin) => origin || '*',
+      origin: (origin, c) => {
+        if (!origin) return '';
+        try {
+          const reqOrigin = new URL(c.req.url).origin;
+          if (origin === reqOrigin) return origin;
+        } catch {
+          // ignore
+        }
+        // Permitir puertos locales de desarrollo (Vite / Preview)
+        if (
+          origin === 'http://localhost:5173' ||
+          origin === 'http://127.0.0.1:5173' ||
+          origin === 'http://localhost:8787' ||
+          origin === 'http://127.0.0.1:8787'
+        ) {
+          return origin;
+        }
+        return '';
+      },
       credentials: true,
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization'],
@@ -1397,6 +1429,18 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         },
       });
 
+      // Actualizar automáticamente el Google Calendar del alumno en su celular
+      try {
+        const estUser = await c.env.DB.prepare(`SELECT usuario_id FROM estudiantes WHERE id = ? LIMIT 1`)
+          .bind(estudianteId)
+          .first<{ usuario_id: number | null }>();
+        if (estUser?.usuario_id) {
+          await syncUserGoogleCalendar(c.env, estUser.usuario_id);
+        }
+      } catch {
+        // No bloquear inscripción si el alumno no conectó Google Calendar
+      }
+
       return c.json(
         {
           ok: true,
@@ -1586,6 +1630,18 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           faltantesOmitidos: data.esExcepcion ? evalResult.faltantes : [],
         },
       });
+
+      // Actualizar automáticamente el Google Calendar del alumno con la nueva mesa de final
+      try {
+        const estUser = await c.env.DB.prepare(`SELECT usuario_id FROM estudiantes WHERE id = ? LIMIT 1`)
+          .bind(estudianteId)
+          .first<{ usuario_id: number | null }>();
+        if (estUser?.usuario_id) {
+          await syncUserGoogleCalendar(c.env, estUser.usuario_id);
+        }
+      } catch {
+        // ignore
+      }
 
       return c.json(
         {
@@ -2943,7 +2999,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         return c.json({ error: 'El archivo PDF está vacío o codificado incorrectamente.' }, 400);
       }
       if (pdfBytes.length > MAX_PDF_BYTES) {
-        return c.json({ error: 'El PDF supera el tamaño máximo permitido de 6 MB.' }, 413);
+        return c.json({ error: 'El PDF supera el tamaño máximo permitido de 5 MB.' }, 413);
       }
       if (!hasPdfMagicBytes(pdfBytes)) {
         return c.json(
@@ -2976,13 +3032,27 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         estudianteId = targetEstudianteId;
       }
 
+      const existingDocsCount = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM documentos_estudiante WHERE estudiante_id = ?`,
+      )
+        .bind(estudianteId)
+        .first<{ c: number }>();
+      if ((existingDocsCount?.c ?? 0) >= SECURITY_LIMITS.maxDocsPerEstudiante) {
+        return c.json(
+          {
+            error: `Se alcanzó el límite máximo de ${SECURITY_LIMITS.maxDocsPerEstudiante} PDFs en el legajo estudiantil.`,
+          },
+          400,
+        );
+      }
+
       let storageMode: 'D1' | 'R2' = 'D1';
       let r2Key: string | null = null;
       let archivoBase64: string | null = null;
 
       if (c.env.DOCS_BUCKET) {
         storageMode = 'R2';
-        r2Key = `estudiantes/${estudianteId}/${Date.now()}-${nombreArchivo}`;
+        r2Key = `pdfs/legajos/${estudianteId}/${Date.now()}-${nombreArchivo}`;
         await c.env.DOCS_BUCKET.put(r2Key, pdfBytes, {
           httpMetadata: { contentType: 'application/pdf' },
         });
@@ -3082,6 +3152,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           headers: {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `inline; filename="${safeFileName(doc.nombre_archivo)}"`,
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+            'X-Frame-Options': 'SAMEORIGIN',
             'Cache-Control': 'private, max-age=300',
           },
         });
@@ -3104,6 +3177,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         headers: {
           'Content-Type': 'application/pdf',
           'Content-Disposition': `inline; filename="${safeFileName(doc.nombre_archivo)}"`,
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'X-Frame-Options': 'SAMEORIGIN',
           'Cache-Control': 'private, max-age=300',
         },
       });
@@ -3847,6 +3923,21 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
            FROM documentos_estudiante`,
         ).all();
         tablas[table] = res.results ?? [];
+      } else if (table === 'google_calendar_sync') {
+        // Nunca exportar refresh_token de Google OAuth en backups JSON
+        const res = await c.env.DB.prepare(
+          `SELECT usuario_id, google_email, calendar_id, calendar_name, alarma_minutos,
+                  mode, last_synced_at, last_sync_count, updated_at
+           FROM google_calendar_sync`,
+        ).all();
+        tablas[table] = res.results ?? [];
+      } else if (table === 'calendario_feeds') {
+        // Nunca exportar tokens secretos de suscripción .ics en backups JSON
+        const res = await c.env.DB.prepare(
+          `SELECT id, usuario_id, tipo, plan_id, alarma_minutos, created_at, updated_at
+           FROM calendario_feeds`,
+        ).all();
+        tablas[table] = res.results ?? [];
       } else {
         const res = await c.env.DB.prepare(`SELECT * FROM ${table}`).all();
         tablas[table] = res.results ?? [];
@@ -4038,6 +4129,27 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       });
     },
   );
+
+  /* ---------------------------------------------------------------- */
+  /* Programas, Documentación Institucional/Académica/Cátedra y Cal.  */
+  /* ---------------------------------------------------------------- */
+  registerDocsCalendarRoutes(app);
+
+  /* ---------------------------------------------------------------- */
+  /* Instalación, FUSE Drive, Limpieza Temporarios y Logs del Sistema */
+  /* ---------------------------------------------------------------- */
+  registerSetupRoutes(app);
+
+  /* ---------------------------------------------------------------- */
+  /* ABM completo: Planes DCI, Materias, Correlatividades, Usuarios,  */
+  /* Cátedras, Estudiantes, Ventanas y Mesas de Final                 */
+  /* ---------------------------------------------------------------- */
+  registerAbmRoutes(app);
+
+  /* ---------------------------------------------------------------- */
+  /* Calendario Maestro por Capas, Ficha de Materia y Feed .ICS vivo  */
+  /* ---------------------------------------------------------------- */
+  registerCalendarAdvancedRoutes(app);
 
   return app;
 }

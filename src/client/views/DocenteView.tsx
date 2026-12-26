@@ -15,6 +15,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { apiFetch, CalificacionHistorial, formatDateAR, formatDni } from '../lib/api';
+import { CatedraDocsManager } from '../components/CatedraDocsManager';
+import { navigateHash, useHashRoute } from '../lib/hash-router';
 
 interface DocentePerfil {
   id: number;
@@ -62,6 +64,7 @@ interface AlumnoCatedra {
 
 interface Props {
   activeSection: string;
+  canManageDocs?: boolean;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -75,10 +78,42 @@ const CONDICIONES = [
   'Ausente',
 ] as const;
 
-export function DocenteView({ activeSection, notify }: Props) {
+export function DocenteView({ activeSection, canManageDocs = true, notify }: Props) {
+  const hashRoute = useHashRoute();
   const [perfil, setPerfil] = useState<DocentePerfil | null>(null);
   const [catedras, setCatedras] = useState<CatedraDocente[]>([]);
   const [selectedCat, setSelectedCat] = useState<CatedraDocente | null>(null);
+  const [catSubTab, setCatSubTabState] = useState<'alumnos' | 'material'>(() =>
+    hashRoute.segments[3] === 'material' ? 'material' : 'alumnos',
+  );
+
+  const setCatSubTab = useCallback(
+    (next: 'alumnos' | 'material') => {
+      setCatSubTabState(next);
+      if (selectedCat) {
+        navigateHash(`/docente/inicio/catedra-${selectedCat.id}/${next}`);
+      }
+    },
+    [selectedCat],
+  );
+
+  useEffect(() => {
+    if (activeSection !== 'inicio') return;
+    if (hashRoute.segments[0] === 'docente' && hashRoute.segments[1] === 'inicio') {
+      const catSeg = hashRoute.segments[2];
+      const tabSeg = hashRoute.segments[3];
+      if (catSeg?.startsWith('catedra-')) {
+        const cid = Number.parseInt(catSeg.slice('catedra-'.length), 10);
+        const found = catedras.find((c) => c.id === cid);
+        if (found && selectedCat?.id !== found.id) setSelectedCat(found);
+      }
+      if (tabSeg === 'alumnos' || tabSeg === 'material') {
+        setCatSubTabState(tabSeg);
+      } else if (selectedCat) {
+        navigateHash(`/docente/inicio/catedra-${selectedCat.id}/${catSubTab}`, { replace: true });
+      }
+    }
+  }, [activeSection, hashRoute.segments, catedras, selectedCat, catSubTab]);
   const [alumnos, setAlumnos] = useState<AlumnoCatedra[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingPriv, setSavingPriv] = useState(false);
@@ -231,7 +266,10 @@ export function DocenteView({ activeSection, notify }: Props) {
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => setSelectedCat(cat)}
+                  onClick={() => {
+                    setSelectedCat(cat);
+                    navigateHash(`/docente/inicio/catedra-${cat.id}/${catSubTab}`);
+                  }}
                   className={`siga-card p-4 text-left transition hover:-translate-y-0.5 ${
                     active ? 'border-[#0D9488] ring-2 ring-[#0D9488]/25' : ''
                   }`}
@@ -261,6 +299,40 @@ export function DocenteView({ activeSection, notify }: Props) {
           </div>
 
           {selectedCat && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCatSubTab('alumnos')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    catSubTab === 'alumnos'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  Nómina y Calificaciones ({alumnos.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCatSubTab('material')}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    catSubTab === 'material'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  Documentación de Cátedra y Horarios
+                </button>
+              </div>
+
+              {catSubTab === 'material' ? (
+                <CatedraDocsManager
+                  catedraId={selectedCat.id}
+                  catedraLabel={`${selectedCat.materiaNumero}. ${selectedCat.materiaNombre}`}
+                  canManage={canManageDocs}
+                  notify={notify}
+                />
+              ) : (
             <div className="siga-card p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
                 <div>
@@ -353,6 +425,8 @@ export function DocenteView({ activeSection, notify }: Props) {
                   </tbody>
                 </table>
               </div>
+            </div>
+              )}
             </div>
           )}
         </div>

@@ -20,11 +20,18 @@ import {
   AlertCircle,
   Info,
   RefreshCw,
+  FolderOpen,
+  Calendar,
+  Building2,
+  GraduationCap,
+  BookMarked,
+  Wrench,
 } from 'lucide-react';
 import {
   apiFetch,
   AuthUser,
   DemoUser,
+  hasPermission,
   ROL_LABELS,
   RolUsuario,
 } from './lib/api';
@@ -34,6 +41,10 @@ import { DocenteView } from './views/DocenteView';
 import { SecretariaView } from './views/SecretariaView';
 import { AdminView } from './views/AdminView';
 import { AuditoriaView } from './views/AuditoriaView';
+import { PortalGestionView } from './components/PortalGestionView';
+import { AdminSetupView } from './components/AdminSetupView';
+import { CatedrasAbmView } from './components/CatedrasAbmView';
+import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
   id: string;
@@ -46,6 +57,8 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
     { id: 'inicio', label: 'Inicio', icon: LayoutDashboard },
     { id: 'mapa', label: 'Mapa', icon: MapIcon },
     { id: 'inscripciones', label: 'Inscribirme', icon: ClipboardCheck },
+    { id: 'documentacion', label: 'Documentación', icon: FolderOpen },
+    { id: 'calendario', label: 'Calendario', icon: Calendar },
     { id: 'legajo', label: 'Escáner PDF', icon: Camera },
     { id: 'analitico', label: 'Analítico', icon: FileText },
   ],
@@ -60,6 +73,7 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
   ],
   ADMIN: [
     { id: 'inicio', label: 'Usuarios', icon: Users },
+    { id: 'setup', label: 'Google Drive / Setup', icon: Wrench },
     { id: 'rbac', label: 'Seguridad RBAC', icon: ShieldCheck },
     { id: 'seed', label: 'Carga Seed Data', icon: Database },
     { id: 'planes', label: 'Planes DCI', icon: BookOpen },
@@ -67,6 +81,28 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
   ],
   AUDITORIA: [{ id: 'inicio', label: 'Auditoría', icon: Eye }],
 };
+
+function buildNavItemsForUser(user: AuthUser): NavItem[] {
+  const base = [...(NAV_BY_ROLE[user.rol] || NAV_BY_ROLE.ESTUDIANTE)];
+  const isAuditoria = user.rol === 'AUDITORIA';
+
+  if (isAuditoria || hasPermission(user, 'catedras:administrar')) {
+    base.push({ id: 'catedras', label: 'Cátedras', icon: BookOpen });
+  }
+  if (isAuditoria || hasPermission(user, 'programas:gestionar')) {
+    base.push({ id: 'programas', label: 'Programas', icon: BookMarked });
+  }
+  if (isAuditoria || hasPermission(user, 'doc_institucional:gestionar')) {
+    base.push({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2 });
+  }
+  if (isAuditoria || hasPermission(user, 'doc_academica:gestionar')) {
+    base.push({ id: 'doc_academica', label: 'Doc. Académica', icon: GraduationCap });
+  }
+  if (isAuditoria || hasPermission(user, 'calendario_academico:gestionar')) {
+    base.push({ id: 'calendario_academico', label: 'Calendario Acad.', icon: Calendar });
+  }
+  return base;
+}
 
 interface Toast {
   id: number;
@@ -79,7 +115,8 @@ export function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [demoUsers, setDemoUsers] = useState<DemoUser[]>([]);
   const [checkingAuth, setCheckingAuth] = useState(true);
-  const [activeSection, setActiveSection] = useState('inicio');
+  const [activeSection, setActiveSectionState] = useState('inicio');
+  const hashRoute = useHashRoute();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.classList.contains('dark') ? 'dark' : 'light',
@@ -107,6 +144,69 @@ export function App() {
     });
   };
 
+  const setActiveSection = useCallback(
+    (section: string, options?: { replace?: boolean }) => {
+      setActiveSectionState(section);
+      if (user) {
+        const roleSlug = user.rol.toLowerCase();
+        const cur = parseCurrentHash();
+        // Si ya estamos en la misma sección con sub-ruta más profunda, la preservamos en replace
+        if (
+          options?.replace &&
+          cur.segments[0] === roleSlug &&
+          cur.segments[1] === section &&
+          cur.segments.length > 2
+        ) {
+          return;
+        }
+        navigateHash(`/${roleSlug}/${section}`, options);
+      }
+    },
+    [user],
+  );
+
+  // Sincronizar URL `#/...` ↔ estado `activeSection` (soporta Atrás/Adelante y recarga)
+  useEffect(() => {
+    if (checkingAuth) return;
+    if (!user) {
+      if (!hashRoute.path.startsWith('/login')) {
+        navigateHash('/login', { replace: true });
+      }
+      return;
+    }
+
+    const roleSlug = user.rol.toLowerCase();
+    const allowedIds = new Set(buildNavItemsForUser(user).map((n) => n.id));
+    const [segRole, segSection] = hashRoute.segments;
+
+    if (segRole === roleSlug && segSection && allowedIds.has(segSection)) {
+      if (activeSection !== segSection) {
+        setActiveSectionState(segSection);
+      }
+    } else if (segRole && allowedIds.has(segRole)) {
+      // Compatibilidad con hashes cortos tipo #/calendario -> normaliza a #/<rol>/calendario
+      setActiveSectionState(segRole);
+      navigateHash(`/${roleSlug}/${segRole}`, { replace: true });
+    } else {
+      const fallback = allowedIds.has(activeSection) ? activeSection : 'inicio';
+      setActiveSectionState(fallback);
+      navigateHash(`/${roleSlug}/${fallback}`, { replace: true });
+    }
+  }, [checkingAuth, user, hashRoute.path, hashRoute.segments, activeSection]);
+
+  const checkAdminSetupStatus = useCallback(async (rol: RolUsuario) => {
+    if (rol !== 'ADMIN') return;
+    try {
+      const st = await apiFetch<{ installed: boolean }>('/api/admin/setup/status');
+      if (!st.installed) {
+        setActiveSectionState('setup');
+        navigateHash('/admin/setup', { replace: true });
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const loadSession = useCallback(async () => {
     setCheckingAuth(true);
     try {
@@ -117,6 +217,9 @@ export function App() {
       }>('/api/auth/me');
       setAuthMode(me.authMode);
       setUser(me.authenticated ? me.user : null);
+      if (me.authenticated && me.user) {
+        checkAdminSetupStatus(me.user.rol);
+      }
 
       if (me.authMode === 'demo') {
         const dRes = await apiFetch<{ users: DemoUser[] }>('/api/auth/demo-users').catch(() => ({
@@ -129,11 +232,25 @@ export function App() {
     } finally {
       setCheckingAuth(false);
     }
-  }, []);
+  }, [checkAdminSetupStatus]);
 
   useEffect(() => {
     loadSession();
-  }, [loadSession]);
+    const params = new URLSearchParams(window.location.search);
+    const setupParam = params.get('setup');
+    if (setupParam) {
+      setActiveSectionState('setup');
+      navigateHash('/admin/setup', { replace: true });
+      if (setupParam === 'drive_connected') {
+        notify('Google Drive conectado y carpeta Home autoconfigurada.', 'success');
+      } else if (setupParam === 'missing_oauth') {
+        notify('Configurá el Client ID y Client Secret de Google Cloud para conectar.', 'info');
+      } else if (setupParam === 'drive_error') {
+        notify(params.get('msg') || 'No se pudo conectar con Google Drive.', 'error');
+      }
+      window.history.replaceState({}, '', `${window.location.pathname}#/admin/setup`);
+    }
+  }, [loadSession, notify]);
 
   const handleDemoLogin = async (email: string) => {
     const res = await apiFetch<{ user: AuthUser }>('/api/auth/demo-login', {
@@ -141,14 +258,32 @@ export function App() {
       body: JSON.stringify({ email }),
     });
     setUser(res.user);
-    setActiveSection('inicio');
+    setActiveSectionState('inicio');
+    navigateHash(`/${res.user.rol.toLowerCase()}/inicio`, { replace: true });
     notify(`Sesión iniciada como ${ROL_LABELS[res.user.rol]}.`, 'success');
+    checkAdminSetupStatus(res.user.rol);
+  };
+
+  const handleLocalAdminLogin = async (email: string, password: string) => {
+    const res = await apiFetch<{ user: AuthUser; usingDefaultPassword?: boolean }>(
+      '/api/auth/admin-local-login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      },
+    );
+    setUser(res.user);
+    setActiveSectionState('inicio');
+    navigateHash('/admin/inicio', { replace: true });
+    notify('Sesión iniciada como Administrador Local.', 'success');
+    await checkAdminSetupStatus('ADMIN');
   };
 
   const handleLogout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUser(null);
-    setActiveSection('inicio');
+    setActiveSectionState('inicio');
+    navigateHash('/login', { replace: true });
   };
 
   if (checkingAuth) {
@@ -169,6 +304,7 @@ export function App() {
           authMode={authMode}
           demoUsers={demoUsers}
           onDemoLogin={handleDemoLogin}
+          onLocalAdminLogin={handleLocalAdminLogin}
           theme={theme}
           onToggleTheme={toggleTheme}
         />
@@ -177,7 +313,12 @@ export function App() {
     );
   }
 
-  const navItems = NAV_BY_ROLE[user.rol] || NAV_BY_ROLE.ESTUDIANTE;
+  const navItems = buildNavItemsForUser(user);
+  const isSharedGestionSection =
+    activeSection === 'programas' ||
+    activeSection === 'doc_institucional' ||
+    activeSection === 'doc_academica' ||
+    activeSection === 'calendario_academico';
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -320,29 +461,68 @@ export function App() {
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12">
-          {user.rol === 'ESTUDIANTE' && (
-            <EstudianteView
-              activeSection={activeSection}
-              onSectionChange={setActiveSection}
+          {activeSection === 'catedras' ? (
+            <CatedrasAbmView
+              canEdit={hasPermission(user, 'catedras:administrar')}
               notify={notify}
             />
+          ) : isSharedGestionSection ? (
+            <PortalGestionView
+              mode={
+                activeSection === 'programas'
+                  ? 'programas'
+                  : activeSection === 'doc_institucional'
+                    ? 'institucional'
+                    : activeSection === 'doc_academica'
+                      ? 'academica'
+                      : 'calendario'
+              }
+              canEdit={
+                activeSection === 'programas'
+                  ? hasPermission(user, 'programas:gestionar')
+                  : activeSection === 'doc_institucional'
+                    ? hasPermission(user, 'doc_institucional:gestionar')
+                    : activeSection === 'doc_academica'
+                      ? hasPermission(user, 'doc_academica:gestionar')
+                      : hasPermission(user, 'calendario_academico:gestionar')
+              }
+              notify={notify}
+            />
+          ) : (
+            <>
+              {user.rol === 'ESTUDIANTE' && (
+                <EstudianteView
+                  activeSection={activeSection}
+                  onSectionChange={setActiveSection}
+                  notify={notify}
+                />
+              )}
+              {user.rol === 'DOCENTE' && (
+                <DocenteView
+                  activeSection={activeSection}
+                  canManageDocs={hasPermission(user, 'catedra_docs:gestionar')}
+                  notify={notify}
+                />
+              )}
+              {user.rol === 'SECRETARIA' && (
+                <SecretariaView activeSection={activeSection} notify={notify} />
+              )}
+              {user.rol === 'ADMIN' && activeSection === 'setup' ? (
+                <AdminSetupView notify={notify} />
+              ) : (
+                user.rol === 'ADMIN' && (
+                  <AdminView activeSection={activeSection} notify={notify} />
+                )
+              )}
+              {user.rol === 'AUDITORIA' && <AuditoriaView notify={notify} />}
+            </>
           )}
-          {user.rol === 'DOCENTE' && (
-            <DocenteView activeSection={activeSection} notify={notify} />
-          )}
-          {user.rol === 'SECRETARIA' && (
-            <SecretariaView activeSection={activeSection} notify={notify} />
-          )}
-          {user.rol === 'ADMIN' && (
-            <AdminView activeSection={activeSection} notify={notify} />
-          )}
-          {user.rol === 'AUDITORIA' && <AuditoriaView notify={notify} />}
         </main>
       </div>
 
-      {/* Mobile Bottom Nav (Android-friendly) */}
-      <nav className="no-print safe-bottom siga-glass fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-[var(--border)] px-2 pt-1.5 lg:hidden">
-        {navItems.slice(0, 5).map((item) => {
+      {/* Mobile Bottom Nav (Android-friendly, scroll horizontal si hay >5 tabs) */}
+      <nav className="no-print safe-bottom siga-glass fixed inset-x-0 bottom-0 z-30 flex items-center gap-1 overflow-x-auto border-t border-[var(--border)] px-2 pt-1.5 lg:hidden">
+        {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeSection === item.id;
           return (
@@ -350,11 +530,11 @@ export function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveSection(item.id)}
-              className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+              className={`flex min-w-[68px] flex-1 flex-col items-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
               }`}
             >
-              <Icon className="h-5 w-5" />
+              <Icon className="h-5 w-5 shrink-0" />
               <span className="truncate">{item.label}</span>
             </button>
           );

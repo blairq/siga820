@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { createNodeD1Database, type NodeD1Adapter } from '../../src/db/node-d1-adapter';
 import { seedDemoData } from '../../src/db/seed';
+import { createNodeSystemOps } from '../../src/server/system-ops';
 import { createApp } from '../../src/worker/app';
 import {
   isEmailAllowed,
@@ -11,7 +13,7 @@ import {
 } from '../../src/worker/auth';
 import type { Env } from '../../src/worker/env';
 
-const MIGRATION_PATH = path.resolve(process.cwd(), 'src/db/migrations/0001_initial.sql');
+const MIGRATIONS_DIR = path.resolve(process.cwd(), 'src/db/migrations');
 const TEST_SECRET = 'super-secret-key-for-siga820-tests-123456';
 
 function extractCookieHeader(res: Response): string {
@@ -59,8 +61,14 @@ describe('SIGA 820 API Integration Tests', () => {
 
   beforeAll(async () => {
     adapter = createNodeD1Database(':memory:');
-    const migrationSql = fs.readFileSync(MIGRATION_PATH, 'utf-8');
-    await adapter.db.exec(migrationSql);
+    const migrationFiles = fs
+      .readdirSync(MIGRATIONS_DIR)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    for (const file of migrationFiles) {
+      const migrationSql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
+      await adapter.db.exec(migrationSql);
+    }
     await seedDemoData(adapter.db);
 
     env = {
@@ -135,6 +143,8 @@ describe('SIGA 820 API Integration Tests', () => {
       const loc = res.headers.get('location') ?? '';
       expect(loc).toContain('accounts.google.com/o/oauth2/v2/auth');
       expect(loc).toContain('prompt=select_account');
+      expect(loc).toContain('calendar.app.created');
+      expect(loc).toContain('access_type=offline');
       expect(loc).toContain('scope=openid+email+profile');
       expect(res.headers.get('set-cookie')).toContain('siga820_oauth_state=');
     });
@@ -710,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(17);
+      expect(Object.keys(backupJson.tablas).length).toBe(25);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -733,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(23);
+      expect(body.permisos.length).toBe(28);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -771,6 +781,520 @@ describe('SIGA 820 API Integration Tests', () => {
 
       const statsRestored = await api('GET', '/api/secretaria/estadisticas', { cookie: secCookie });
       expect(statsRestored.status).toBe(200);
+    });
+  });
+
+  describe('Programas, Documentación (Institucional/Académica/Cátedra) y Calendario Unificado', () => {
+    it('enforces RBAC on programas ABM and allows download', async () => {
+      const secCookie = await loginAs('secretaria.demo@isettrelew.edu.ar');
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      const mat = await adapter.db
+        .prepare(`SELECT id FROM materias LIMIT 1`)
+        .first<{ id: number }>();
+      expect(mat).not.toBeNull();
+
+      // DOCENTE does not have programas:gestionar by default -> 403
+      const forbidden = await api('POST', '/api/programas', {
+        cookie: docCookie,
+        body: {
+          materiaId: mat!.id,
+          cicloLectivo: 2027,
+          titulo: 'Programa No Autorizado',
+          nombreArchivo: 'prog.pdf',
+          archivoBase64: makePdfBase64('Prog'),
+        },
+      });
+      expect(forbidden.status).toBe(403);
+
+      // SECRETARIA creates a program -> 201
+      const created = await api('POST', '/api/programas', {
+        cookie: secCookie,
+        body: {
+          materiaId: mat!.id,
+          cicloLectivo: 2027,
+          titulo: 'Programa Test 2027',
+          nombreArchivo: 'programa-2027.pdf',
+          archivoBase64: makePdfBase64('Programa 2027'),
+        },
+      });
+      expect(created.status).toBe(201);
+      const { id } = (await created.json()) as { id: number };
+
+      // Student can download the PDF
+      const dl = await api('GET', `/api/programas/${id}/archivo`, { cookie: estCookie });
+      expect(dl.status).toBe(200);
+      expect(dl.headers.get('content-type')).toContain('application/pdf');
+
+      // SECRETARIA can delete it
+      const del = await api('DELETE', `/api/programas/${id}`, { cookie: secCookie });
+      expect(del.status).toBe(200);
+    });
+
+    it('allows DOCENTE to upload PDF, Video, and YouTube docs to their catedra and exposes them to enrolled students', async () => {
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      const docCatsRes = await api('GET', '/api/docente/catedras', { cookie: docCookie });
+      expect(docCatsRes.status).toBe(200);
+      const docCats = (await docCatsRes.json()) as { catedras: Array<{ id: number; materiaNumero: number }> };
+      const cat11 = docCats.catedras.find((c) => c.materiaNumero === 11);
+      expect(cat11).toBeDefined();
+
+      // Upload YouTube URL
+      const ytRes = await api('POST', `/api/catedras/${cat11!.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'Video Clase YouTube Test',
+          unidadTema: 'Unidad 2',
+          urlExterna: 'https://youtu.be/dQw4w9WgXcQ',
+        },
+      });
+      expect(ytRes.status).toBe(201);
+      const ytBody = (await ytRes.json()) as { id: number; tipoRecurso: string };
+      expect(ytBody.tipoRecurso).toBe('YOUTUBE');
+
+      // Upload PDF
+      const pdfRes = await api('POST', `/api/catedras/${cat11!.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'Guía TP 2',
+          unidadTema: 'Unidad 2',
+          nombreArchivo: 'tp2.pdf',
+          archivoBase64: makePdfBase64('TP2'),
+        },
+      });
+      expect(pdfRes.status).toBe(201);
+
+      // Student unified documentation tab sees institutional, academic, programs, and their catedras
+      const estDocsRes = await api('GET', '/api/estudiante/documentacion', { cookie: estCookie });
+      expect(estDocsRes.status).toBe(200);
+      const estDocs = (await estDocsRes.json()) as {
+        institucional: unknown[];
+        academica: unknown[];
+        programas: unknown[];
+        catedras: Array<{ catedraId: number; documentos: Array<{ titulo: string; youtubeId: string | null }> }>;
+      };
+      expect(estDocs.institucional.length).toBeGreaterThan(0);
+      expect(estDocs.academica.length).toBeGreaterThan(0);
+      expect(estDocs.programas.length).toBeGreaterThan(0);
+      const enrolledCat = estDocs.catedras.find((c) => c.catedraId === cat11!.id);
+      expect(enrolledCat).toBeDefined();
+      const ytDoc = enrolledCat!.documentos.find((d) => d.titulo === 'Video Clase YouTube Test');
+      expect(ytDoc?.youtubeId).toBe('dQw4w9WgXcQ');
+    });
+
+    it('separates RBAC permissions for doc_institucional, doc_academica, and calendario_academico', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const secCookie = await loginAs('secretaria.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+      const audCookie = await loginAs('isfd820@chubut.edu.ar');
+
+      // Revoke ONLY doc_institucional:gestionar from SECRETARIA
+      await api('PUT', '/api/admin/rbac/toggle', {
+        cookie: adminCookie,
+        body: { rol: 'SECRETARIA', permiso: 'doc_institucional:gestionar', habilitado: false },
+      });
+
+      const blockedInst = await api('POST', '/api/documentos-portal', {
+        cookie: secCookie,
+        body: {
+          ambito: 'INSTITUCIONAL',
+          titulo: 'Circular Bloqueada',
+          urlExterna: 'https://isettrelew.edu.ar/circular',
+        },
+      });
+      expect(blockedInst.status).toBe(403);
+
+      // SECRETARIA still has doc_academica:gestionar -> 201
+      const okAcad = await api('POST', '/api/documentos-portal', {
+        cookie: secCookie,
+        body: {
+          ambito: 'ACADEMICA',
+          titulo: 'Guía Académica 2027',
+          urlExterna: 'https://isettrelew.edu.ar/guia-2027',
+        },
+      });
+      expect(okAcad.status).toBe(201);
+
+      // Calendario académico ABM
+      const evRes = await api('POST', '/api/calendario-academico', {
+        cookie: secCookie,
+        body: {
+          titulo: 'Jornada de Capacitación Test',
+          tipo: 'INSTITUCIONAL',
+          fechaInicio: '2027-06-10',
+          fechaFin: '2027-06-10',
+        },
+      });
+      expect(evRes.status).toBe(201);
+
+      // AUDITORIA cannot mutate calendar -> 403
+      const audEv = await api('POST', '/api/calendario-academico', {
+        cookie: audCookie,
+        body: {
+          titulo: 'Intento Auditoria',
+          tipo: 'ACADEMICO',
+          fechaInicio: '2027-06-11',
+        },
+      });
+      expect(audEv.status).toBe(403);
+
+      // Student unified calendar returns weekly class hours + academic events + windows
+      const calRes = await api('GET', '/api/estudiante/calendario', { cookie: estCookie });
+      expect(calRes.status).toBe(200);
+      const calBody = (await calRes.json()) as {
+        horariosSemanales: Array<{ diaSemana: number; horaInicio: string; horaFin: string }>;
+        eventosAcademicos: Array<{ titulo: string }>;
+        ventanas: unknown[];
+      };
+      expect(calBody.horariosSemanales.length).toBeGreaterThan(0);
+      expect(calBody.eventosAcademicos.some((e) => e.titulo === 'Jornada de Capacitación Test')).toBe(true);
+
+      // Restore RBAC defaults
+      await api('POST', '/api/admin/rbac/reset', { cookie: adminCookie });
+    });
+  });
+
+  describe('Local Admin Login, File Security (No Binary Videos) & FUSE Setup Wizard', () => {
+    it('authenticates local admin with configured password and rejects invalid credentials', async () => {
+      env.LOCAL_ADMIN_EMAIL = 'admin.local@isettrelew.edu.ar';
+      env.LOCAL_ADMIN_PASSWORD = 'ClaveSeguraISET820!';
+
+      const bad = await api('POST', '/api/auth/admin-local-login', {
+        body: { email: 'admin.local@isettrelew.edu.ar', password: 'wrong-password' },
+      });
+      expect(bad.status).toBe(401);
+
+      const ok = await api('POST', '/api/auth/admin-local-login', {
+        body: { email: 'admin.local@isettrelew.edu.ar', password: 'ClaveSeguraISET820!' },
+      });
+      expect(ok.status).toBe(200);
+      const cookie = extractCookieHeader(ok);
+      expect(cookie).toContain('siga820_session=');
+      const body = (await ok.json()) as { user: { rol: string }; usingDefaultPassword: boolean };
+      expect(body.user.rol).toBe('ADMIN');
+      expect(body.usingDefaultPassword).toBe(false);
+    });
+
+    it('blocks binary videos, SVG/XSS, spoofed PDFs, and oversized PDFs, while allowing valid PNG with sandbox headers', async () => {
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const docCatsRes = await api('GET', '/api/docente/catedras', { cookie: docCookie });
+      const docCats = (await docCatsRes.json()) as { catedras: Array<{ id: number; materiaNumero: number }> };
+      const cat11 = docCats.catedras.find((c) => c.materiaNumero === 11)!;
+
+      // 1. Block binary MP4 video
+      const videoRes = await api('POST', `/api/catedras/${cat11.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'Video Prohibido',
+          nombreArchivo: 'clase.mp4',
+          mimeType: 'video/mp4',
+          archivoBase64: Buffer.from('00000018667479706d703432', 'hex').toString('base64'),
+        },
+      });
+      expect(videoRes.status).toBe(415);
+
+      // 2. Block SVG (stored XSS vector)
+      const svgRes = await api('POST', `/api/catedras/${cat11.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'Imagen SVG Peligrosa',
+          nombreArchivo: 'diagrama.svg',
+          mimeType: 'image/svg+xml',
+          archivoBase64: Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64'),
+        },
+      });
+      expect(svgRes.status).toBe(415);
+
+      // 3. Block spoofed PDF without %PDF- magic bytes
+      const fakePdf = await api('POST', `/api/catedras/${cat11.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'PDF Falso',
+          nombreArchivo: 'falso.pdf',
+          mimeType: 'application/pdf',
+          archivoBase64: Buffer.from('not-a-pdf-at-all').toString('base64'),
+        },
+      });
+      expect(fakePdf.status).toBe(415);
+
+      // 4. Allow valid PNG (magic bytes) and verify nosniff + CSP sandbox headers
+      const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+      const okPng = await api('POST', `/api/catedras/${cat11.id}/documentos`, {
+        cookie: docCookie,
+        body: {
+          titulo: 'Esquema Logístico PNG',
+          nombreArchivo: 'esquema.png',
+          mimeType: 'image/png',
+          archivoBase64: pngMagic.toString('base64'),
+        },
+      });
+      expect(okPng.status).toBe(201);
+      const { id: pngId } = (await okPng.json()) as { id: number };
+
+      const servePng = await api('GET', `/api/catedra-documentos/${pngId}/archivo`, {
+        cookie: docCookie,
+      });
+      expect(servePng.status).toBe(200);
+      expect(servePng.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(servePng.headers.get('content-security-policy')).toContain('sandbox');
+    });
+
+    it('gates DB/directory generation behind verified FUSE mount, cleans temp files, and persists system logs', async () => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'siga820-setup-test-'));
+      const fuseMountDir = path.join(tmpRoot, 'GoogleDrive-FUSE');
+      fs.mkdirSync(fuseMountDir, { recursive: true });
+
+      const prevSysOps = env.SYSTEM_OPS;
+      const prevBucket = env.DOCS_BUCKET;
+      try {
+        env.SYSTEM_OPS = createNodeSystemOps({
+          rootDir: tmpRoot,
+          dataDir: path.join(tmpRoot, '.data'),
+          migrationsDir: MIGRATIONS_DIR,
+          db: adapter.db,
+          initialFusePath: null,
+          onBucketUpdated: (b) => {
+            env.DOCS_BUCKET = b;
+          },
+        });
+
+        const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+
+        // Before FUSE is configured: installed=false and initialize fails (400)
+        const stBefore = await api('GET', '/api/admin/setup/status', { cookie: adminCookie });
+        expect(stBefore.status).toBe(200);
+        const stBeforeJson = (await stBefore.json()) as { installed: boolean; fuse: { writable: boolean } };
+        expect(stBeforeJson.installed).toBe(false);
+        expect(stBeforeJson.fuse.writable).toBe(false);
+
+        const initBlocked = await api('POST', '/api/admin/setup/initialize', {
+          cookie: adminCookie,
+          body: { seedDemo: false },
+        });
+        expect(initBlocked.status).toBe(400);
+
+        // Configure FUSE path -> succeeds and enables initialization
+        const cfgFuse = await api('POST', '/api/admin/setup/fuse', {
+          cookie: adminCookie,
+          body: { path: fuseMountDir },
+        });
+        expect(cfgFuse.status).toBe(200);
+
+        // Generate DB & directory structure (imagenes/, pdfs/*, tmp/, logs/, backups/)
+        const initOk = await api('POST', '/api/admin/setup/initialize', {
+          cookie: adminCookie,
+          body: { seedDemo: false },
+        });
+        expect(initOk.status).toBe(200);
+        const initBody = (await initOk.json()) as { ok: boolean; installed: boolean; createdDirs: string[] };
+        expect(initBody.ok).toBe(true);
+        expect(initBody.installed).toBe(true);
+        expect(fs.existsSync(path.join(fuseMountDir, 'imagenes'))).toBe(true);
+        expect(fs.existsSync(path.join(fuseMountDir, 'pdfs', 'programas'))).toBe(true);
+        expect(fs.existsSync(path.join(fuseMountDir, 'pdfs', 'catedras'))).toBe(true);
+        expect(fs.existsSync(path.join(fuseMountDir, 'logs'))).toBe(true);
+
+        // Create a dummy temp file and verify cleanup endpoint removes it
+        const dummyTmp = path.join(fuseMountDir, 'tmp', 'upload-parcial.tmp');
+        fs.writeFileSync(dummyTmp, 'temp-data');
+        const cleanRes = await api('POST', '/api/admin/setup/cleanup-tmp', { cookie: adminCookie });
+        expect(cleanRes.status).toBe(200);
+        const cleanBody = (await cleanRes.json()) as { removedFiles: number };
+        expect(cleanBody.removedFiles).toBeGreaterThanOrEqual(1);
+        expect(fs.existsSync(dummyTmp)).toBe(false);
+
+        // Verify persistent system logs were recorded
+        const logsRes = await api('GET', '/api/admin/setup/logs', { cookie: adminCookie });
+        expect(logsRes.status).toBe(200);
+        const logsBody = (await logsRes.json()) as { logs: Array<{ event: string }> };
+        expect(logsBody.logs.some((l) => l.event === 'SYSTEM_INITIALIZED')).toBe(true);
+        expect(logsBody.logs.some((l) => l.event === 'TMP_CLEANUP')).toBe(true);
+
+        // Google Drive OAuth start redirects to Google with drive.file scope + account selector
+        const driveStart = await api('GET', '/api/admin/setup/google-drive/start', {
+          cookie: adminCookie,
+        });
+        expect(driveStart.status).toBe(302);
+        const loc = driveStart.headers.get('location') ?? '';
+        expect(loc).toContain('accounts.google.com/o/oauth2/v2/auth');
+        expect(loc).toContain('drive.file');
+        expect(loc).toContain('access_type=offline');
+
+        // Demo connect returns direct link to Google Drive Home and disconnects cleanly
+        const demoConn = await api('POST', '/api/admin/setup/google-drive/demo-connect', {
+          cookie: adminCookie,
+        });
+        expect(demoConn.status).toBe(200);
+        const demoConnJson = (await demoConn.json()) as {
+          googleDrive: { connected: boolean; webViewLink: string };
+        };
+        expect(demoConnJson.googleDrive.connected).toBe(true);
+        expect(demoConnJson.googleDrive.webViewLink).toContain('drive.google.com');
+
+        const disc = await api('POST', '/api/admin/setup/google-drive/disconnect', {
+          cookie: adminCookie,
+        });
+        expect(disc.status).toBe(200);
+      } finally {
+        env.SYSTEM_OPS = prevSysOps;
+        env.DOCS_BUCKET = prevBucket;
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('ABM Completo de Planes DCI, Materias, Correlatividades, Usuarios y Cátedras', () => {
+    it('supports full CRUD for Planes DCI, Materias, Correlatividades, and Usuarios', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+
+      // 1. Alta Plan DCI
+      const planRes = await api('POST', '/api/admin/planes', {
+        cookie: adminCookie,
+        body: {
+          codigo: 'PlanTestABM2027',
+          nombre: 'Tecnicatura Superior de Prueba ABM',
+          nombreCorto: 'Prueba ABM',
+          normativa: 'Res. MECH N° 999/27',
+          anioInicio: 2027,
+          vigente: true,
+        },
+      });
+      expect(planRes.status).toBe(201);
+      const { id: planId } = (await planRes.json()) as { id: number };
+
+      // 2. Modificación Plan DCI
+      const updPlan = await api('PUT', `/api/admin/planes/${planId}`, {
+        cookie: adminCookie,
+        body: { nombreCorto: 'Prueba ABM Editado' },
+      });
+      expect(updPlan.status).toBe(200);
+
+      // 3. Alta 2 Materias en el Plan
+      const m1Res = await api('POST', `/api/admin/planes/${planId}/materias`, {
+        cookie: adminCookie,
+        body: { numero: 1, anio: 1, regimen: 'ANUAL', campo: 'FG', nombre: 'Materia Uno' },
+      });
+      expect(m1Res.status).toBe(201);
+      const { id: m1Id } = (await m1Res.json()) as { id: number };
+
+      const m2Res = await api('POST', `/api/admin/planes/${planId}/materias`, {
+        cookie: adminCookie,
+        body: { numero: 2, anio: 2, regimen: 'ANUAL', campo: 'FE', nombre: 'Materia Dos' },
+      });
+      expect(m2Res.status).toBe(201);
+      const { id: m2Id } = (await m2Res.json()) as { id: number };
+
+      // 4. Alta y Baja Correlatividad
+      const corrRes = await api('POST', `/api/admin/materias/${m2Id}/correlatividades`, {
+        cookie: adminCookie,
+        body: { tipo: 'REQUIERE_REGULAR', requiereMateriaId: m1Id },
+      });
+      expect(corrRes.status).toBe(201);
+      const { id: corrId } = (await corrRes.json()) as { id: number };
+
+      const delCorr = await api('DELETE', `/api/admin/correlatividades/${corrId}`, {
+        cookie: adminCookie,
+      });
+      expect(delCorr.status).toBe(200);
+
+      // 5. Modificación y Baja Materia + Baja Plan
+      expect((await api('PUT', `/api/admin/materias/${m2Id}`, { cookie: adminCookie, body: { nombre: 'Materia Dos Editada' } })).status).toBe(200);
+      expect((await api('DELETE', `/api/admin/materias/${m2Id}`, { cookie: adminCookie })).status).toBe(200);
+      expect((await api('DELETE', `/api/admin/planes/${planId}`, { cookie: adminCookie })).status).toBe(200);
+
+      // 6. Alta, Modificación y Baja Usuario
+      const uRes = await api('POST', '/api/admin/usuarios', {
+        cookie: adminCookie,
+        body: { email: 'nuevo.docente@isettrelew.edu.ar', nombre: 'Prof. Nuevo', rol: 'DOCENTE' },
+      });
+      expect(uRes.status).toBe(201);
+      const { id: uId } = (await uRes.json()) as { id: number };
+      expect((await api('PUT', `/api/admin/usuarios/${uId}`, { cookie: adminCookie, body: { nombre: 'Prof. Actualizado' } })).status).toBe(200);
+      expect((await api('DELETE', `/api/admin/usuarios/${uId}`, { cookie: adminCookie })).status).toBe(200);
+    });
+
+    it('serves layered master calendar, separated catedra comments, student ficha with privacy, and live auto-updating .ics feed with VALARM', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      // 1. Master layered calendar returns bloques + planes + eventos
+      const maestroRes = await api('GET', '/api/calendario/maestro', { cookie: adminCookie });
+      expect(maestroRes.status).toBe(200);
+      const maestro = (await maestroRes.json()) as {
+        bloques: Array<{ catedraId: number; planCodigo: string }>;
+        planes: unknown[];
+      };
+      expect(maestro.bloques.length).toBeGreaterThan(0);
+      expect(maestro.planes.length).toBeGreaterThan(0);
+
+      const targetCatId = maestro.bloques[0].catedraId;
+
+      // 2. Separate comments for catedra
+      const comRes = await api('PUT', `/api/catedras/${targetCatId}/comentarios`, {
+        cookie: adminCookie,
+        body: { comentarios: 'Traer notebook los días miércoles.' },
+      });
+      expect(comRes.status).toBe(200);
+
+      // 3. Student ficha returns comments, docentes (privacy filtered), docs, and programa
+      const fichaRes = await api('GET', `/api/estudiante/catedra/${targetCatId}/ficha`, {
+        cookie: estCookie,
+      });
+      expect(fichaRes.status).toBe(200);
+      const ficha = (await fichaRes.json()) as {
+        catedra: { comentarios: string | null };
+        docentes: Array<{ telefono: string | null }>;
+        horarios: unknown[];
+      };
+      expect(ficha.catedra.comentarios).toBe('Traer notebook los días miércoles.');
+      expect(ficha.horarios.length).toBeGreaterThan(0);
+
+      // 4. Live .ics subscription with 45 min VALARM
+      const subRes = await api('POST', '/api/calendario/suscripcion', {
+        cookie: estCookie,
+        body: { tipo: 'ESTUDIANTE', alarmaMinutos: 45 },
+      });
+      expect(subRes.status).toBe(200);
+      const sub = (await subRes.json()) as { token: string; feedUrl: string; googleCalendarUrl: string };
+      expect(sub.googleCalendarUrl).toContain('calendar.google.com');
+
+      const icsRes = await api('GET', `/api/calendario/feed/${sub.token}.ics`);
+      expect(icsRes.status).toBe(200);
+      expect(icsRes.headers.get('content-type')).toContain('text/calendar');
+      const icsText = await icsRes.text();
+      expect(icsText).toContain('BEGIN:VCALENDAR');
+      expect(icsText).toContain('TRIGGER:-PT45M');
+      expect(icsText).toContain('REFRESH-INTERVAL;VALUE=DURATION:PT1H');
+
+      // 5. Direct Google Calendar API v3 integration (OAuth start + demo-connect + auto-sync + disconnect)
+      const gcalStart = await api('GET', '/api/calendario/google/start', { cookie: estCookie });
+      expect(gcalStart.status).toBe(302);
+      const gcalLoc = gcalStart.headers.get('location') ?? '';
+      expect(gcalLoc).toContain('calendar.app.created');
+      expect(gcalLoc).toContain('login_hint=estudiante.demo%40isettrelew.edu.ar');
+
+      const gcalDemo = await api('POST', '/api/calendario/google/demo-connect', {
+        cookie: estCookie,
+        body: { alarmaMinutos: 20 },
+      });
+      expect(gcalDemo.status).toBe(200);
+      const gcalDemoBody = (await gcalDemo.json()) as { ok: boolean; syncedCount: number };
+      expect(gcalDemoBody.ok).toBe(true);
+      expect(gcalDemoBody.syncedCount).toBeGreaterThan(0);
+
+      const gcalStatus = await api('GET', '/api/calendario/google/status', { cookie: estCookie });
+      expect(gcalStatus.status).toBe(200);
+      const gcalStatusJson = (await gcalStatus.json()) as {
+        connected: boolean;
+        alarmaMinutos: number;
+      };
+      expect(gcalStatusJson.connected).toBe(true);
+      expect(gcalStatusJson.alarmaMinutos).toBe(20);
+
+      expect((await api('POST', '/api/calendario/google/disconnect', { cookie: estCookie })).status).toBe(200);
     });
   });
 });

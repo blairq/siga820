@@ -648,8 +648,336 @@ export async function seedDemoData(db: D1Database): Promise<SeedDemoSummary> {
     documentosInsertados++;
   }
 
-  // 10. Matriz RBAC por defecto (5 roles × 23 permisos = 115 reglas)
+  // 10. Matriz RBAC por defecto (5 roles × 28 permisos = 140 reglas)
   const rbacPermisos = await seedRbacPermisos(db, undefined, adminUserId);
+
+  // 10b. Datos demo de Programas, Documentación (Institucional, Académica y Cátedra),
+  //      Horarios estructurados y Calendario Académico (si existe migración 0002)
+  const hasPortalTable = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='documentos_portal'")
+    .first<{ name: string }>();
+
+  if (hasPortalTable) {
+    const docenteDemoUserId =
+      userIdByEmail.get('docente.demo@isettrelew.edu.ar') ?? adminUserId;
+    const planLogId = planIdByCodigo.get('Logística2023');
+    const estDemoId = estIdByDni.get('99000101');
+
+    // Horarios estructurados para cátedras demo de Logística2023
+    const demoHorarios: Array<{
+      planCodigo: string;
+      materiaNumero: number;
+      bloques: Array<{ dia: number; inicio: string; fin: string; aula: string; obs?: string }>;
+    }> = [
+      {
+        planCodigo: 'Logística2023',
+        materiaNumero: 7,
+        bloques: [{ dia: 1, inicio: '18:30', fin: '21:30', aula: 'Aula 1' }],
+      },
+      {
+        planCodigo: 'Logística2023',
+        materiaNumero: 11,
+        bloques: [{ dia: 3, inicio: '18:30', fin: '21:30', aula: 'Aula 2' }],
+      },
+      {
+        planCodigo: 'Logística2023',
+        materiaNumero: 18,
+        bloques: [{ dia: 5, inicio: '18:30', fin: '20:30', aula: 'Aula 2' }],
+      },
+      {
+        planCodigo: 'Logística2023',
+        materiaNumero: 24,
+        bloques: [
+          { dia: 4, inicio: '18:30', fin: '20:30', aula: 'Laboratorio Logístico' },
+          { dia: 6, inicio: '09:00', fin: '11:30', aula: 'Práctica de Campo', obs: 'Práctica profesionalizante' },
+        ],
+      },
+    ];
+
+    const catedraIdByPlanMat = new Map<string, number>();
+    for (const dh of demoHorarios) {
+      const pId = planIdByCodigo.get(dh.planCodigo);
+      if (!pId) continue;
+      const mId = matIdByKey.get(`${pId}:${dh.materiaNumero}`);
+      if (!mId) continue;
+      const cRow = await db
+        .prepare('SELECT id FROM catedras WHERE materia_id = ? AND ciclo_lectivo = 2026 AND comision = ?')
+        .bind(mId, 'A')
+        .first<{ id: number }>();
+      if (!cRow) continue;
+      catedraIdByPlanMat.set(`${dh.planCodigo}:${dh.materiaNumero}`, cRow.id);
+
+      const existingHor = await db
+        .prepare('SELECT COUNT(*) AS c FROM catedra_horarios WHERE catedra_id = ?')
+        .bind(cRow.id)
+        .first<{ c: number }>();
+      if ((existingHor?.c ?? 0) === 0) {
+        for (const b of dh.bloques) {
+          await db
+            .prepare(
+              `INSERT INTO catedra_horarios (catedra_id, dia_semana, hora_inicio, hora_fin, aula, observacion)
+               VALUES (?, ?, ?, ?, ?, ?)`
+            )
+            .bind(cRow.id, b.dia, b.inicio, b.fin, b.aula, b.obs ?? null)
+            .run();
+        }
+      }
+    }
+
+    // Inscribir al estudiante demo (99000101) en 2 cátedras activas (UC 11 y UC 18) para que
+    // su tab de Documentación y Calendario Unificado muestren contenido real al instante
+    if (estDemoId && planLogId) {
+      const icDemoId = icIdByKey.get(`${estDemoId}:${planLogId}`);
+      if (icDemoId) {
+        for (const matNum of [11, 18]) {
+          const mId = matIdByKey.get(`${planLogId}:${matNum}`);
+          const catId = catedraIdByPlanMat.get(`Logística2023:${matNum}`);
+          if (!mId || !catId) continue;
+          await db
+            .prepare(
+              `INSERT INTO inscripciones_cursada (
+                 estudiante_id, inscripcion_carrera_id, catedra_id, materia_id, ciclo_lectivo, estado
+               ) VALUES (?, ?, ?, ?, 2026, 'INSCRIPTO')
+               ON CONFLICT(estudiante_id, catedra_id) DO NOTHING`
+            )
+            .bind(estDemoId, icDemoId, catId, mId)
+            .run();
+        }
+      }
+    }
+
+    // Programas de materias demo
+    if (planLogId) {
+      const demoProgramas = [
+        {
+          matNum: 11,
+          ciclo: 2026,
+          titulo: 'Programa Oficial 2026 — Logística II',
+          desc: 'Contenidos mínimos, unidades, bibliografía y criterios de evaluación RAM.',
+          fileName: 'programa-logistica-2-2026.pdf',
+        },
+        {
+          matNum: 18,
+          ciclo: 2026,
+          titulo: 'Programa Oficial 2026 — Administración de Operaciones Logísticas',
+          desc: 'Planificación anual, trabajos prácticos integradores y régimen de promoción.',
+          fileName: 'programa-admin-operaciones-2026.pdf',
+        },
+      ];
+      for (const pr of demoProgramas) {
+        const mId = matIdByKey.get(`${planLogId}:${pr.matNum}`);
+        if (!mId) continue;
+        const exists = await db
+          .prepare('SELECT id FROM programas_materia WHERE materia_id = ? AND ciclo_lectivo = ? LIMIT 1')
+          .bind(mId, pr.ciclo)
+          .first<{ id: number }>();
+        if (exists) continue;
+        const pdf = encodeDemoPdf(pr.titulo, pr.desc);
+        await db
+          .prepare(
+            `INSERT INTO programas_materia (
+               plan_id, materia_id, ciclo_lectivo, titulo, descripcion, vigente,
+               tipo_recurso, nombre_archivo, mime_type, tamano_bytes,
+               storage_mode, archivo_base64, subido_por
+             ) VALUES (?, ?, ?, ?, ?, 1, 'ARCHIVO', ?, 'application/pdf', ?, 'D1', ?, ?)`
+          )
+          .bind(
+            planLogId,
+            mId,
+            pr.ciclo,
+            pr.titulo,
+            pr.desc,
+            pr.fileName,
+            pdf.byteLength,
+            pdf.base64,
+            secretariaUserId
+          )
+          .run();
+      }
+    }
+
+    // Documentación de cátedra demo (PDF + YouTube + Enlace)
+    const catLog11 = catedraIdByPlanMat.get('Logística2023:11');
+    if (catLog11) {
+      const existingCatDocs = await db
+        .prepare('SELECT COUNT(*) AS c FROM catedra_documentos WHERE catedra_id = ?')
+        .bind(catLog11)
+        .first<{ c: number }>();
+      if ((existingCatDocs?.c ?? 0) === 0) {
+        const apuntePdf = encodeDemoPdf(
+          'Unidad 1 - Gestion de Stock e Inventarios',
+          'Apunte teorico-practico de catedra Logistica II (ISET 820).'
+        );
+        await db
+          .prepare(
+            `INSERT INTO catedra_documentos (
+               catedra_id, titulo, descripcion, unidad_tema, tipo_recurso,
+               nombre_archivo, mime_type, tamano_bytes, storage_mode, archivo_base64, orden, visible, subido_por
+             ) VALUES (?, ?, ?, ?, 'PDF', ?, 'application/pdf', ?, 'D1', ?, 1, 1, ?)`
+          )
+          .bind(
+            catLog11,
+            'Apunte Unidad 1: Gestión de Stock e Inventarios',
+            'Material de lectura obligatoria con ejercicios resueltos de punto de pedido y lote óptimo.',
+            'Unidad 1',
+            'unidad1-gestion-stock.pdf',
+            apuntePdf.byteLength,
+            apuntePdf.base64,
+            docenteDemoUserId
+          )
+          .run();
+
+        await db
+          .prepare(
+            `INSERT INTO catedra_documentos (
+               catedra_id, titulo, descripcion, unidad_tema, tipo_recurso,
+               storage_mode, url_externa, orden, visible, subido_por
+             ) VALUES (?, ?, ?, ?, 'YOUTUBE', 'URL', ?, 2, 1, ?)`
+          )
+          .bind(
+            catLog11,
+            'Clase Grabada: Cadena de Suministro y Logística Portuaria',
+            'Video explicativo complementario sobre flujo logístico y optimización de almacenes.',
+            'Unidad 1',
+            'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            docenteDemoUserId
+          )
+          .run();
+      }
+    }
+
+    // Documentación Institucional y Académica demo
+    const existingPortal = await db
+      .prepare('SELECT COUNT(*) AS c FROM documentos_portal')
+      .first<{ c: number }>();
+    if ((existingPortal?.c ?? 0) === 0) {
+      const portalSamples: Array<{
+        ambito: 'INSTITUCIONAL' | 'ACADEMICA';
+        categoria: string;
+        titulo: string;
+        descripcion: string;
+        planId: number | null;
+        fileName: string;
+        destacado: number;
+      }> = [
+        {
+          ambito: 'INSTITUCIONAL',
+          categoria: 'Normativa Provincial',
+          titulo: 'RAM — Reglamento Académico Marco (Res. MECH N° 640/14)',
+          descripcion: 'Régimen de cursadas, promoción, exámenes finales, equivalencias y legajo Art. 12.',
+          planId: null,
+          fileName: 'RAM-Res-MECH-640-14.pdf',
+          destacado: 1,
+        },
+        {
+          ambito: 'INSTITUCIONAL',
+          categoria: 'Reglamentos',
+          titulo: 'Acuerdo Institucional de Convivencia — ISET N° 820',
+          descripcion: 'Pautas de convivencia, uso de laboratorios, talleres y canales oficiales de comunicación.',
+          planId: null,
+          fileName: 'reglamento-convivencia-iset820.pdf',
+          destacado: 0,
+        },
+        {
+          ambito: 'ACADEMICA',
+          categoria: 'Guías Académicas',
+          titulo: 'Guía de Correlatividades y Mesas de Examen Final',
+          descripcion: 'Instructivo paso a paso para inscripción a cursadas, finales regulares y libres.',
+          planId: null,
+          fileName: 'guia-correlatividades-y-finales.pdf',
+          destacado: 1,
+        },
+        {
+          ambito: 'ACADEMICA',
+          categoria: 'Prácticas Profesionalizantes',
+          titulo: 'Reglamento de Prácticas Profesionalizantes — Logística',
+          descripcion: 'Requisitos de seguro, planilla de horas y evaluación de prácticas en empresas.',
+          planId: planLogId ?? null,
+          fileName: 'reglamento-pp-logistica.pdf',
+          destacado: 0,
+        },
+      ];
+
+      for (const s of portalSamples) {
+        const pdf = encodeDemoPdf(s.titulo, s.descripcion);
+        await db
+          .prepare(
+            `INSERT INTO documentos_portal (
+               ambito, categoria, titulo, descripcion, plan_id,
+               tipo_recurso, nombre_archivo, mime_type, tamano_bytes,
+               storage_mode, archivo_base64, destacado, visible, subido_por
+             ) VALUES (?, ?, ?, ?, ?, 'PDF', ?, 'application/pdf', ?, 'D1', ?, ?, 1, ?)`
+          )
+          .bind(
+            s.ambito,
+            s.categoria,
+            s.titulo,
+            s.descripcion,
+            s.planId,
+            s.fileName,
+            pdf.byteLength,
+            pdf.base64,
+            s.destacado,
+            secretariaUserId
+          )
+          .run();
+      }
+    }
+
+    // Eventos de Calendario Académico demo
+    const existingCal = await db
+      .prepare('SELECT COUNT(*) AS c FROM calendario_academico')
+      .first<{ c: number }>();
+    if ((existingCal?.c ?? 0) === 0) {
+      const demoEventos = [
+        {
+          titulo: 'Inicio de Clases — 1° Cuatrimestre 2027',
+          descripcion: 'Comienzo formal de cursadas para todas las tecnicaturas del ISET N° 820.',
+          tipo: 'INICIO_FIN',
+          inicio: '2027-03-16',
+          fin: '2027-03-16',
+        },
+        {
+          titulo: 'Día Nacional de la Memoria por la Verdad y la Justicia',
+          descripcion: 'Feriado nacional inamovible — sin actividad áulica.',
+          tipo: 'FERIADO',
+          inicio: '2027-03-24',
+          fin: '2027-03-24',
+        },
+        {
+          titulo: 'Turno Ordinario de Exámenes Finales (Febrero/Marzo)',
+          descripcion: 'Mesas examinadoras de 1° y 2° llamado en Sede Trelew.',
+          tipo: 'EXAMEN',
+          inicio: '2027-02-15',
+          fin: '2027-03-05',
+        },
+        {
+          titulo: 'Receso Invernal Institucional',
+          descripcion: 'Período de receso de invierno según Calendario Escolar Chubut.',
+          tipo: 'RECESO',
+          inicio: '2027-07-12',
+          fin: '2027-07-23',
+        },
+        {
+          titulo: 'Jornada Institucional de Articulación y Prácticas',
+          descripcion: 'Encuentro con referentes del sector productivo del VIRCh.',
+          tipo: 'INSTITUCIONAL',
+          inicio: '2027-05-14',
+          fin: '2027-05-14',
+        },
+      ];
+      for (const ev of demoEventos) {
+        await db
+          .prepare(
+            `INSERT INTO calendario_academico (
+               titulo, descripcion, tipo, fecha_inicio, fecha_fin, todo_el_dia, visible, creado_por
+             ) VALUES (?, ?, ?, ?, ?, 1, 1, ?)`
+          )
+          .bind(ev.titulo, ev.descripcion, ev.tipo, ev.inicio, ev.fin, secretariaUserId)
+          .run();
+      }
+    }
+  }
 
   // 11. Registro inicial de auditoría
   const existingAudit = await db

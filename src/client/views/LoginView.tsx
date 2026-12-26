@@ -12,13 +12,16 @@ import {
   Sparkles,
   Sun,
   Moon,
+  KeyRound,
 } from 'lucide-react';
 import { DemoUser, ROL_LABELS, RolUsuario } from '../lib/api';
+import { navigateHash, useHashRoute } from '../lib/hash-router';
 
 interface Props {
   authMode: 'demo' | 'google';
   demoUsers: DemoUser[];
   onDemoLogin: (email: string) => Promise<void>;
+  onLocalAdminLogin: (email: string, password: string) => Promise<void>;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
 }
@@ -59,9 +62,21 @@ const ROLE_META: Record<
   },
 };
 
-export function LoginView({ authMode, demoUsers, onDemoLogin, theme, onToggleTheme }: Props) {
+export function LoginView({
+  authMode,
+  demoUsers,
+  onDemoLogin,
+  onLocalAdminLogin,
+  theme,
+  onToggleTheme,
+}: Props) {
+  const hashRoute = useHashRoute();
   const [loadingEmail, setLoadingEmail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showLocalAdmin, setShowLocalAdmin] = useState(() => hashRoute.segments[1] === 'admin-local');
+  const [adminEmail, setAdminEmail] = useState('admin.local@isettrelew.edu.ar');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [loadingAdmin, setLoadingAdmin] = useState(false);
 
   const handleDemo = async (email: string) => {
     setError(null);
@@ -72,6 +87,19 @@ export function LoginView({ authMode, demoUsers, onDemoLogin, theme, onToggleThe
       setError(e instanceof Error ? e.message : 'No se pudo iniciar sesión.');
     } finally {
       setLoadingEmail(null);
+    }
+  };
+
+  const handleLocalAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoadingAdmin(true);
+    try {
+      await onLocalAdminLogin(adminEmail, adminPassword);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Credenciales de administrador inválidas.');
+    } finally {
+      setLoadingAdmin(false);
     }
   };
 
@@ -191,9 +219,9 @@ export function LoginView({ authMode, demoUsers, onDemoLogin, theme, onToggleThe
               Continuar con Google Institucional
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </a>
-            <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-              <Smartphone className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Usa <code className="font-mono">prompt=select_account</code> para evitar errores con Gmail personal en Android.
+            <p className="mt-2.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-[var(--text-muted)]">
+              <Smartphone className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              Con 1 clic integrás tu cuenta <code className="font-mono">@isettrelew.edu.ar</code> y recibís alertas de clases y exámenes directo en el Google Calendar de tu celular.
             </p>
 
             {/* Demo role switcher */}
@@ -250,6 +278,68 @@ export function LoginView({ authMode, demoUsers, onDemoLogin, theme, onToggleThe
                 </div>
               </div>
             )}
+
+            {/* Acceso Administrador Local (siempre disponible, incluso sin Google SSO o sin DB) */}
+            <div className="mt-6 border-t border-[var(--border)] pt-5">
+              <button
+                type="button"
+                onClick={() =>
+                  setShowLocalAdmin((prev) => {
+                    const next = !prev;
+                    navigateHash(next ? '/login/admin-local' : '/login');
+                    return next;
+                  })
+                }
+                className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)]"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[var(--accent)]" />
+                  Acceso Administrador Local (Instalación / FUSE)
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {showLocalAdmin ? 'Ocultar' : 'Ingresar'}
+                </span>
+              </button>
+
+              {showLocalAdmin && (
+                <form
+                  onSubmit={handleLocalAdminSubmit}
+                  className="siga-card mt-3 space-y-3 p-4 animate-fade-up"
+                >
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">
+                      Correo de Administrador Local
+                    </label>
+                    <input
+                      type="email"
+                      value={adminEmail}
+                      onChange={(e) => setAdminEmail(e.target.value)}
+                      required
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Contraseña</label>
+                    <input
+                      type="password"
+                      value={adminPassword}
+                      onChange={(e) => setAdminPassword(e.target.value)}
+                      required
+                      placeholder="Contraseña configurada en LOCAL_ADMIN_PASSWORD"
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loadingAdmin}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F2744] px-4 py-2.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 dark:bg-[#0D9488]"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    {loadingAdmin ? 'Verificando...' : 'Ingresar como Administrador Local'}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         </section>
       </div>

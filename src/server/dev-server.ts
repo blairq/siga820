@@ -6,13 +6,15 @@ import { createNodeD1Database } from '../db/node-d1-adapter';
 import { seedDemoData } from '../db/seed';
 import { createApp } from '../worker/app';
 import type { Env } from '../worker/env';
+import { createFsR2Bucket } from './fs-r2-adapter';
+import { createNodeSystemOps, REQUIRED_DRIVE_DIRS } from './system-ops';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '../..');
 const DATA_DIR = path.join(ROOT_DIR, '.data');
 const DB_PATH = path.join(DATA_DIR, 'siga820.sqlite');
-const MIGRATION_PATH = path.join(ROOT_DIR, 'src/db/migrations/0001_initial.sql');
+const MIGRATIONS_DIR = path.join(ROOT_DIR, 'src/db/migrations');
 const DIST_CLIENT_DIR = path.join(ROOT_DIR, 'dist/client');
 
 const isPreview = process.argv.includes('--preview');
@@ -111,8 +113,14 @@ async function bootstrapDatabase() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const adapter = createNodeD1Database(DB_PATH);
 
-  const migrationSql = fs.readFileSync(MIGRATION_PATH, 'utf-8');
-  await adapter.db.exec(migrationSql);
+  const migrationFiles = fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    const migrationSql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
+    await adapter.db.exec(migrationSql);
+  }
 
   const [planesCount, usuariosCount] = await Promise.all([
     adapter.db.prepare(`SELECT COUNT(*) AS c FROM planes_estudio`).first<{ c: number }>(),
@@ -136,15 +144,77 @@ async function main() {
   const app = createApp();
   const assetsFetcher = isPreview ? createStaticAssetFetcher(DIST_CLIENT_DIR) : undefined;
 
+  const authMode = (process.env.AUTH_MODE ?? localVars.AUTH_MODE ?? 'demo').trim().toLowerCase();
+  const explicitDriveDir = process.env.DOCS_DRIVE_DIR ?? localVars.DOCS_DRIVE_DIR ?? null;
+
+  // En modo demo arrancamos con todo preconfigurado y operativo (DB + directorios + almacenamiento local).
+  // En modo google/producción, si no hay DOCS_DRIVE_DIR configurado, queda pendiente para el asistente FUSE.
+  let configuredDriveDir: string | null = explicitDriveDir;
+  if (!configuredDriveDir && authMode === 'demo') {
+    configuredDriveDir = path.join(DATA_DIR, 'drive-docs');
+    fs.mkdirSync(configuredDriveDir, { recursive: true });
+    for (const sub of REQUIRED_DRIVE_DIRS) {
+      fs.mkdirSync(path.join(configuredDriveDir, sub), { recursive: true });
+    }
+  }
+
+  let currentBucket: R2Bucket | undefined = configuredDriveDir
+    ? createFsR2Bucket(configuredDriveDir)
+    : undefined;
+
+  let currentGoogleClientId = process.env.GOOGLE_CLIENT_ID ?? localVars.GOOGLE_CLIENT_ID;
+  let currentGoogleClientSecret =
+    process.env.GOOGLE_CLIENT_SECRET ?? localVars.GOOGLE_CLIENT_SECRET;
+
+  const systemOps = createNodeSystemOps({
+    rootDir: ROOT_DIR,
+    dataDir: DATA_DIR,
+    migrationsDir: MIGRATIONS_DIR,
+    db: adapter.db,
+    initialFusePath: configuredDriveDir,
+    onBucketUpdated: (b) => {
+      currentBucket = b;
+    },
+    onGoogleOAuthUpdated: (cid, csec) => {
+      currentGoogleClientId = cid;
+      currentGoogleClientSecret = csec;
+    },
+  });
+
+  // Limpieza automática de archivos temporarios al arrancar
+  const bootCleanup = await systemOps.cleanupTempFiles();
+  if (bootCleanup.removedFiles > 0) {
+    console.log(
+      `[SIGA 820] Limpieza de arranque: ${bootCleanup.removedFiles} archivos temporarios eliminados (${bootCleanup.freedBytes} bytes).`,
+    );
+  }
+  systemOps.writeSystemLog('info', 'SERVER_START', {
+    port,
+    isPreview,
+    fuseConfigured: Boolean(configuredDriveDir),
+  });
+
   const env: Env = {
     DB: adapter.db,
+    get DOCS_BUCKET() {
+      return currentBucket;
+    },
+    SYSTEM_OPS: systemOps,
     AUTH_MODE: process.env.AUTH_MODE ?? localVars.AUTH_MODE ?? 'demo',
     ALLOWED_DOMAINS: process.env.ALLOWED_DOMAINS ?? localVars.ALLOWED_DOMAINS ?? 'isettrelew.edu.ar',
     ALLOWED_EMAILS: process.env.ALLOWED_EMAILS ?? localVars.ALLOWED_EMAILS ?? 'isfd820@chubut.edu.ar',
     SESSION_SECRET: process.env.SESSION_SECRET ?? localVars.SESSION_SECRET,
-    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID ?? localVars.GOOGLE_CLIENT_ID,
-    GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET ?? localVars.GOOGLE_CLIENT_SECRET,
+    get GOOGLE_CLIENT_ID() {
+      return currentGoogleClientId;
+    },
+    get GOOGLE_CLIENT_SECRET() {
+      return currentGoogleClientSecret;
+    },
     GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI ?? localVars.GOOGLE_REDIRECT_URI,
+    LOCAL_ADMIN_EMAIL: process.env.LOCAL_ADMIN_EMAIL ?? localVars.LOCAL_ADMIN_EMAIL,
+    LOCAL_ADMIN_PASSWORD: process.env.LOCAL_ADMIN_PASSWORD ?? localVars.LOCAL_ADMIN_PASSWORD,
+    LOCAL_ADMIN_PASSWORD_HASH:
+      process.env.LOCAL_ADMIN_PASSWORD_HASH ?? localVars.LOCAL_ADMIN_PASSWORD_HASH,
     APP_NAME: 'SIGA 820',
     INSTITUTION_NAME: 'Instituto Superior de Educación Tecnológica N° 820',
     INSTITUTION_CITY: 'Trelew, Chubut',

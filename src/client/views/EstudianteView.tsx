@@ -34,6 +34,8 @@ import {
 import { DocumentScannerModal } from '../components/DocumentScannerModal';
 import { CorrelationMap } from '../components/CorrelationMap';
 import { ConstanciaPreview } from '../components/ConstanciaPreview';
+import { DocumentacionEstudianteTab } from '../components/DocumentacionEstudianteTab';
+import { CalendarioUnificadoTab } from '../components/CalendarioUnificadoTab';
 
 interface CarreraResumen {
   inscripcionCarreraId: number;
@@ -223,6 +225,14 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
         </p>
       </div>
     );
+  }
+
+  if (activeSection === 'documentacion') {
+    return <DocumentacionEstudianteTab notify={notify} />;
+  }
+
+  if (activeSection === 'calendario') {
+    return <CalendarioUnificadoTab notify={notify} />;
   }
 
   const pct = Math.min(100, Math.max(0, Math.round(activeCarrera.resumen.porcentajeAvance ?? 0)));

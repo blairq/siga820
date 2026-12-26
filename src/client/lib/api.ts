@@ -7,6 +7,15 @@ export interface AuthUser {
   nombre: string;
   rol: RolUsuario;
   readOnly?: boolean;
+  permisos?: string[];
+}
+
+export function hasPermission(user: AuthUser | null | undefined, permiso: string): boolean {
+  if (!user) return false;
+  if (Array.isArray(user.permisos)) {
+    return user.permisos.includes(permiso);
+  }
+  return user.rol === 'ADMIN';
 }
 
 export interface DemoUser {
@@ -287,4 +296,157 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
   ARTICULO_7: 'Acreditación Art. 7° (> 25 años)',
   PASE: 'Solicitud de Pase / Equivalencia',
   OTRO: 'Otro Documento',
+};
+
+export async function apiUploadFormData<T>(
+  url: string,
+  formData: FormData,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: 'include',
+    body: formData,
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { error: text || `Error HTTP ${res.status}` };
+  }
+  if (!res.ok) {
+    const err = new Error(
+      typeof data === 'object' && data !== null && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `Error HTTP ${res.status}`,
+    ) as ApiError;
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data as T;
+}
+
+export type TipoRecursoDoc = 'PDF' | 'VIDEO' | 'YOUTUBE' | 'ENLACE' | 'ARCHIVO';
+
+export interface ProgramaMateriaRow {
+  id: number;
+  planId: number;
+  planCodigo: string;
+  planNombre: string;
+  materiaId: number;
+  materiaNumero: number;
+  materiaNombre: string;
+  materiaAnio: number;
+  cicloLectivo: number;
+  titulo: string;
+  descripcion: string | null;
+  vigente?: boolean;
+  tipoRecurso: 'ARCHIVO' | 'URL';
+  nombreArchivo: string | null;
+  mimeType: string | null;
+  tamanoBytes: number;
+  storageMode: 'D1' | 'R2' | 'URL';
+  urlExterna: string | null;
+  archivoUrl: string;
+  subidoPorNombre?: string | null;
+  createdAt: string;
+}
+
+export interface CatedraDocumentoRow {
+  id: number;
+  catedraId?: number;
+  titulo: string;
+  descripcion: string | null;
+  unidadTema: string | null;
+  tipoRecurso: TipoRecursoDoc;
+  nombreArchivo: string | null;
+  mimeType: string | null;
+  tamanoBytes: number;
+  storageMode: 'D1' | 'R2' | 'URL';
+  urlExterna: string | null;
+  youtubeId: string | null;
+  archivoUrl: string;
+  orden?: number;
+  visible?: boolean;
+  subidoPorNombre?: string | null;
+  createdAt: string;
+}
+
+export interface DocumentoPortalRow {
+  id: number;
+  ambito?: 'INSTITUCIONAL' | 'ACADEMICA';
+  categoria: string;
+  titulo: string;
+  descripcion: string | null;
+  planId: number | null;
+  planCodigo: string | null;
+  planNombre: string | null;
+  tipoRecurso: TipoRecursoDoc;
+  nombreArchivo: string | null;
+  mimeType: string | null;
+  tamanoBytes: number;
+  storageMode: 'D1' | 'R2' | 'URL';
+  urlExterna: string | null;
+  youtubeId: string | null;
+  archivoUrl: string;
+  destacado: boolean;
+  visible?: boolean;
+  subidoPorNombre?: string | null;
+  createdAt: string;
+}
+
+export type TipoEventoCalendario =
+  | 'FERIADO'
+  | 'INICIO_FIN'
+  | 'EXAMEN'
+  | 'INSCRIPCION'
+  | 'INSTITUCIONAL'
+  | 'ACADEMICO'
+  | 'RECESO';
+
+export interface CalendarioEventoRow {
+  id: number;
+  titulo: string;
+  descripcion: string | null;
+  tipo: TipoEventoCalendario;
+  fechaInicio: string;
+  fechaFin: string;
+  horaInicio: string | null;
+  horaFin: string | null;
+  todoElDia: boolean;
+  planId?: number | null;
+  planCodigo?: string | null;
+  planNombre: string | null;
+  visible?: boolean;
+  createdAt?: string;
+}
+
+export interface HorarioSemanalItem {
+  catedraId: number;
+  materiaNumero: number;
+  materiaNombre: string;
+  materiaAnio: number;
+  planCodigo: string;
+  planNombre: string;
+  comision: string;
+  cicloLectivo: number;
+  diaSemana: number;
+  diaNombre: string;
+  horaInicio: string;
+  horaFin: string;
+  aula: string | null;
+  observacion: string | null;
+  docentes: string | null;
+}
+
+export const EVENTO_TIPO_LABELS: Record<TipoEventoCalendario, string> = {
+  FERIADO: 'Feriado',
+  INICIO_FIN: 'Inicio / Fin de cursada',
+  EXAMEN: 'Mesas de examen',
+  INSCRIPCION: 'Inscripción',
+  INSTITUCIONAL: 'Institucional',
+  ACADEMICO: 'Académico',
+  RECESO: 'Receso',
 };
