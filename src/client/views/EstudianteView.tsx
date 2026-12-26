@@ -314,28 +314,56 @@ export function EstudianteView({ activeSection, onSectionChange, notify }: Props
 
   return (
     <div className="space-y-6 animate-fade-up">
-      {/* Multi-career selector banner */}
-      {data.inscripcionesCarrera.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Tus carreras ({data.inscripcionesCarrera.length}):
-          </span>
-          {data.inscripcionesCarrera.map((c, idx) => (
-            <button
-              key={c.planCodigo}
-              type="button"
-              onClick={() => setSelectedPlanIdx(idx)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                idx === selectedPlanIdx
-                  ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
-                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]'
-              }`}
-            >
-              {c.nombreCorto} ({c.cohorte})
-            </button>
-          ))}
+      {/* Banner persistente de Carrera Activa y selector Multi-Carrera (visible en inicio, mapa, inscripciones, analítico, documentos) */}
+      <div className="siga-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F2744] text-white">
+            <GraduationCap className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs font-bold text-[var(--accent)]">
+                {activeCarrera.planCodigo}
+              </span>
+              <span className="siga-badge border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                Cohorte {activeCarrera.cohorte} · {activeCarrera.estado}
+              </span>
+              {data.inscripcionesCarrera.length > 1 && (
+                <span className="siga-badge border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                  Carrera {selectedPlanIdx + 1} de {data.inscripcionesCarrera.length}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 font-display text-base font-bold text-[var(--text)]">
+              {activeCarrera.planNombre}
+            </p>
+            <p className="text-xs text-[var(--text-muted)]">
+              {activeCarrera.normativa}
+              {data.inscripcionesCarrera.length === 1 &&
+                ' · Si cursás otra carrera simultáneamente, Bedelía puede agregarla a tu mismo legajo.'}
+            </p>
+          </div>
         </div>
-      )}
+
+        {data.inscripcionesCarrera.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+            {data.inscripcionesCarrera.map((c, idx) => (
+              <button
+                key={`${c.planCodigo}-${c.cohorte}`}
+                type="button"
+                onClick={() => setSelectedPlanIdx(idx)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  idx === selectedPlanIdx
+                    ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                    : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {c.nombreCorto} ({c.cohorte})
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* === RESUMEN / INICIO === */}
       {activeSection === 'inicio' && (

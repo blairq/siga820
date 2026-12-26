@@ -23,11 +23,12 @@ export type PermisoCodigo =
   | 'constancia:emitir'
   | 'programas:gestionar'
   | 'doc_academica:gestionar'
-  // Inscripciones (4)
+  // Inscripciones (5)
   | 'cursadas:inscribir'
   | 'finales:inscribir'
   | 'inscripciones:excepcion'
   | 'ventanas:gestionar'
+  | 'bedelia:inscribir_carrera'
   // Docencia (6)
   | 'catedras:ver'
   | 'docente_privacidad:editar'
@@ -243,6 +244,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'write',
     esMutacion: true,
   },
+  {
+    codigo: 'bedelia:inscribir_carrera',
+    nombre: 'Bedelía: alta e inscripción a carreras',
+    descripcion: 'Dar de alta estudiantes/cuentas institucionales e inscribir alumnos en una o más carreras.',
+    categoria: 'inscripciones',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Docencia
   {
@@ -454,6 +463,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'finales:inscribir',
     'inscripciones:excepcion',
     'ventanas:gestionar',
+    'bedelia:inscribir_carrera',
     'catedras:ver',
     'calificaciones:cargar',
     'docentes_contacto:ver_completo',

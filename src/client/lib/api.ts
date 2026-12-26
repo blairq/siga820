@@ -6,6 +6,7 @@ export interface AuthUser {
   email: string;
   nombre: string;
   rol: RolUsuario;
+  roles?: RolUsuario[];
   readOnly?: boolean;
   permisos?: string[];
   planesCoordinados?: Array<{ planId: number; planCodigo: string; planNombre: string }>;

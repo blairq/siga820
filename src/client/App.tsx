@@ -94,11 +94,24 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
 
 function buildNavItemsForUser(user: AuthUser): NavItem[] {
   const base = [...(NAV_BY_ROLE[user.rol] || NAV_BY_ROLE.ESTUDIANTE)];
-  const isAuditoria = user.rol === 'AUDITORIA';
+  const existingIds = new Set(base.map((n) => n.id));
+  const addUnique = (item: NavItem) => {
+    if (!existingIds.has(item.id)) {
+      base.push(item);
+      existingIds.add(item.id);
+    }
+  };
+  const isAuditoria = user.rol === 'AUDITORIA' && (user.roles?.length ?? 1) <= 1;
   const isCoordinator = (user.planesCoordinados?.length ?? 0) > 0;
 
+  if (
+    hasPermission(user, 'bedelia:inscribir_carrera') ||
+    hasPermission(user, 'estudiantes:gestionar')
+  ) {
+    addUnique({ id: 'estudiantes', label: 'Bedelía / Alumnos', icon: Users });
+  }
   if (isAuditoria || hasPermission(user, 'catedras:administrar')) {
-    base.push({ id: 'catedras', label: 'Cátedras', icon: Layers });
+    addUnique({ id: 'catedras', label: 'Cátedras', icon: Layers });
   }
   if (
     isAuditoria ||
@@ -107,21 +120,21 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     hasPermission(user, 'mesas:configurar_plazos') ||
     hasPermission(user, 'actas_final:cargar')
   ) {
-    base.push({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck });
+    addUnique({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck });
   }
   if (isAuditoria || hasPermission(user, 'programas:gestionar')) {
-    base.push({ id: 'programas', label: 'Programas', icon: BookMarked });
+    addUnique({ id: 'programas', label: 'Programas', icon: BookMarked });
   }
   if (isAuditoria || hasPermission(user, 'doc_institucional:gestionar')) {
-    base.push({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2 });
+    addUnique({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2 });
   }
   if (isAuditoria || hasPermission(user, 'doc_academica:gestionar')) {
-    base.push({ id: 'doc_academica', label: 'Doc. Académica', icon: GraduationCap });
+    addUnique({ id: 'doc_academica', label: 'Doc. Académica', icon: GraduationCap });
   }
   if (isAuditoria || hasPermission(user, 'calendario_academico:gestionar')) {
-    base.push({ id: 'calendario_academico', label: 'Calendario Acad.', icon: Calendar });
+    addUnique({ id: 'calendario_academico', label: 'Calendario Acad.', icon: Calendar });
   }
-  base.push({ id: 'organigrama', label: 'Organigrama', icon: Network });
+  addUnique({ id: 'organigrama', label: 'Organigrama', icon: Network });
   return base;
 }
 
@@ -523,6 +536,8 @@ export function App() {
               }
               notify={notify}
             />
+          ) : activeSection === 'estudiantes' && user.rol !== 'SECRETARIA' ? (
+            <SecretariaView activeSection="estudiantes" notify={notify} />
           ) : (
             <>
               {user.rol === 'ESTUDIANTE' && (

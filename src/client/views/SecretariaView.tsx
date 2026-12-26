@@ -140,20 +140,31 @@ export function SecretariaView({ activeSection, notify }: Props) {
   const [eEmail, setEEmail] = useState('');
   const [ePlanCodigo, setEPlanCodigo] = useState('');
   const [eCohorte, setECohorte] = useState(String(new Date().getFullYear()));
+  const [eCrearUsuario, setECrearUsuario] = useState(true);
   const [savingEst, setSavingEst] = useState(false);
+
+  // Modal Bedelía: inscribir estudiante existente en una nueva carrera
+  const [carreraModalEst, setCarreraModalEst] = useState<EstudianteListRow | null>(null);
+  const [addPlanCodigo, setAddPlanCodigo] = useState('');
+  const [addCohorte, setAddCohorte] = useState(String(new Date().getFullYear()));
+  const [addEstado, setAddEstado] = useState<'REGULAR' | 'REINCORPORADO' | 'PASE'>('REGULAR');
+  const [savingAddCarrera, setSavingAddCarrera] = useState(false);
 
   const loadStats = useCallback(async () => {
     try {
-      const [st, pl] = await Promise.all([
-        apiFetch<EstadisticasResponse>('/api/secretaria/estadisticas'),
-        apiFetch<{ vigentes: PlanResumen[] }>('/api/planes'),
-      ]);
-      setStats(st);
+      const pl = await apiFetch<{ vigentes: PlanResumen[] }>('/api/planes');
       setPlanes(pl.vigentes);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Error cargando estadísticas', 'error');
+    } catch {
+      // ignore
     }
-  }, [notify]);
+    if (activeSection !== 'inicio') return;
+    try {
+      const st = await apiFetch<EstadisticasResponse>('/api/secretaria/estadisticas');
+      setStats(st);
+    } catch {
+      // Bedel con solo permiso bedelia:inscribir_carrera puede no tener estadisticas:ver
+    }
+  }, [activeSection]);
 
   const loadEstudiantes = useCallback(async () => {
     setLoading(true);
@@ -177,22 +188,24 @@ export function SecretariaView({ activeSection, notify }: Props) {
   }, [page, query, planFilter, notify]);
 
   const loadDocs = useCallback(async () => {
+    if (activeSection !== 'documentos') return;
     try {
       const res = await apiFetch<{ documentos: DocumentoRow[] }>('/api/documentos');
       setDocs(res.documentos);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Error cargando documentos', 'error');
     }
-  }, [notify]);
+  }, [activeSection, notify]);
 
   const loadVentanas = useCallback(async () => {
+    if (activeSection !== 'ventanas' && activeSection !== 'inicio') return;
     try {
       const res = await apiFetch<{ ventanas: VentanaRow[] }>('/api/secretaria/ventanas');
       setVentanas(res.ventanas);
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Error cargando ventanas', 'error');
+    } catch {
+      // ignore if user doesn't access ventanas
     }
-  }, [notify]);
+  }, [activeSection]);
 
   useEffect(() => {
     loadStats();
@@ -601,9 +614,22 @@ export function SecretariaView({ activeSection, notify }: Props) {
                       </td>
                       <td className="py-2.5 text-right">
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCarreraModalEst(e);
+                              setAddPlanCodigo(planes[0]?.codigo ?? '');
+                              setAddCohorte(String(new Date().getFullYear()));
+                              setAddEstado('REGULAR');
+                            }}
+                            title="Inscribir a este estudiante en otra carrera (Bedelía)"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent)] hover:opacity-90"
+                          >
+                            <Plus className="h-3 w-3" /> Carrera
+                          </button>
                           {e.carreras.map((c) => (
                             <button
-                              key={c.planCodigo}
+                              key={`${c.planCodigo}-${c.cohorte}`}
                               type="button"
                               onClick={() => handleEmitirConstancia(e.id, c.planCodigo, includeEq)}
                               className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#16375E] dark:bg-[#0D9488]"
@@ -971,21 +997,29 @@ export function SecretariaView({ activeSection, notify }: Props) {
                   });
                   notify('Estudiante actualizado.', 'success');
                 } else {
-                  const created = await apiFetch<{ ok: boolean; id: number; dni: string }>(
-                    '/api/secretaria/estudiantes',
-                    {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        dni: eDni.trim(),
-                        apellido: eApellido.trim(),
-                        nombre: eNombre.trim(),
-                        emailContacto: eEmail.trim() || null,
-                        planCodigo: ePlanCodigo || undefined,
-                        cohorte: Number(eCohorte) || new Date().getFullYear(),
-                      }),
-                    },
+                  const created = await apiFetch<{
+                    ok: boolean;
+                    id: number;
+                    dni: string;
+                    usuarioId?: number | null;
+                  }>('/api/secretaria/estudiantes', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      dni: eDni.trim(),
+                      apellido: eApellido.trim(),
+                      nombre: eNombre.trim(),
+                      emailContacto: eEmail.trim() || null,
+                      planCodigo: ePlanCodigo || undefined,
+                      cohorte: Number(eCohorte) || new Date().getFullYear(),
+                      crearUsuario: eCrearUsuario && Boolean(eEmail.trim()),
+                    }),
+                  });
+                  notify(
+                    created.usuarioId
+                      ? 'Estudiante dado de alta con cuenta institucional vinculada.'
+                      : 'Estudiante dado de alta.',
+                    'success',
                   );
-                  notify('Estudiante dado de alta.', 'success');
                   if (estModalFromExc && created?.id) {
                     const cohorteNum = Number(eCohorte) || new Date().getFullYear();
                     setExcEstId(String(created.id));
@@ -1068,32 +1102,50 @@ export function SecretariaView({ activeSection, notify }: Props) {
               </div>
             </div>
             {!editingEstId && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold">Carrera inicial</label>
-                  <select
-                    value={ePlanCodigo}
-                    onChange={(ev) => setEPlanCodigo(ev.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                  >
-                    <option value="">Sin asignar aún</option>
-                    {planes.map((p) => (
-                      <option key={p.codigo} value={p.codigo}>
-                        {p.nombreCorto}
-                      </option>
-                    ))}
-                  </select>
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Carrera inicial</label>
+                    <select
+                      value={ePlanCodigo}
+                      onChange={(ev) => setEPlanCodigo(ev.target.value)}
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    >
+                      <option value="">Sin asignar aún</option>
+                      {planes.map((p) => (
+                        <option key={p.codigo} value={p.codigo}>
+                          {p.nombreCorto}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold">Cohorte</label>
+                    <input
+                      type="number"
+                      value={eCohorte}
+                      onChange={(ev) => setECohorte(ev.target.value)}
+                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold">Cohorte</label>
+                <label className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-3 text-xs">
                   <input
-                    type="number"
-                    value={eCohorte}
-                    onChange={(ev) => setECohorte(ev.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                    type="checkbox"
+                    checked={eCrearUsuario}
+                    onChange={(ev) => setECrearUsuario(ev.target.checked)}
+                    className="mt-0.5"
                   />
-                </div>
-              </div>
+                  <span>
+                    <strong className="block text-[var(--text)]">
+                      Crear / vincular cuenta de acceso institucional
+                    </strong>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      Si ingresás correo electrónico, se habilita su usuario con rol Estudiante automáticamente.
+                    </span>
+                  </span>
+                </label>
+              </>
             )}
             <div className="flex justify-end gap-2">
               <button
@@ -1112,6 +1164,132 @@ export function SecretariaView({ activeSection, notify }: Props) {
                 className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
               >
                 {savingEst ? 'Guardando...' : estModalFromExc ? 'Crear y seleccionar' : 'Guardar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Bedelía: inscribir estudiante existente en otra carrera */}
+      {carreraModalEst && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (ev) => {
+              ev.preventDefault();
+              if (!addPlanCodigo) {
+                notify('Seleccioná una carrera.', 'error');
+                return;
+              }
+              setSavingAddCarrera(true);
+              try {
+                await apiFetch(`/api/secretaria/estudiantes/${carreraModalEst.id}/carreras`, {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    planCodigo: addPlanCodigo,
+                    cohorte: Number(addCohorte) || new Date().getFullYear(),
+                    estado: addEstado,
+                  }),
+                });
+                notify(
+                  `${carreraModalEst.apellido}, ${carreraModalEst.nombre} inscripto en ${addPlanCodigo}.`,
+                  'success',
+                );
+                setCarreraModalEst(null);
+                await loadEstudiantes();
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Error inscribiendo en carrera', 'error');
+              } finally {
+                setSavingAddCarrera(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="font-display text-base font-bold">Inscribir en Carrera (Bedelía)</h4>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {carreraModalEst.apellido}, {carreraModalEst.nombre} · DNI {formatDni(carreraModalEst.dni)}
+                </p>
+              </div>
+              <button type="button" onClick={() => setCarreraModalEst(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {carreraModalEst.carreras.length > 0 && (
+              <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-3 text-xs">
+                <p className="font-semibold text-[var(--text-muted)]">Carreras actuales:</p>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {carreraModalEst.carreras.map((c) => (
+                    <span
+                      key={`${c.planCodigo}-${c.cohorte}`}
+                      className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent)]"
+                    >
+                      {c.planCodigo} ({c.cohorte})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Nueva carrera *</label>
+              <select
+                value={addPlanCodigo}
+                onChange={(ev) => setAddPlanCodigo(ev.target.value)}
+                required
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              >
+                <option value="">Seleccioná una carrera...</option>
+                {planes.map((p) => (
+                  <option key={p.codigo} value={p.codigo}>
+                    {p.nombreCorto} ({p.codigo})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Cohorte *</label>
+                <input
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  value={addCohorte}
+                  onChange={(ev) => setAddCohorte(ev.target.value)}
+                  required
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Estado</label>
+                <select
+                  value={addEstado}
+                  onChange={(ev) => setAddEstado(ev.target.value as 'REGULAR' | 'REINCORPORADO' | 'PASE')}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                >
+                  <option value="REGULAR">Regular</option>
+                  <option value="REINCORPORADO">Reincorporado</option>
+                  <option value="PASE">Pase</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCarreraModalEst(null)}
+                className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingAddCarrera}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                {savingAddCarrera ? 'Inscribiendo...' : 'Inscribir en Carrera'}
               </button>
             </div>
           </form>

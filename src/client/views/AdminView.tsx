@@ -20,6 +20,7 @@ import {
 import { apiFetch, formatBytes, PlanResumen, ROL_LABELS, RolUsuario } from '../lib/api';
 import { RbacMatrixView } from '../components/RbacMatrixView';
 import { PlanesAbmView } from '../components/PlanesAbmView';
+import { RBAC_PERMISOS } from '../../domain/rbac';
 
 interface UsuarioRow {
   id: number;
@@ -27,6 +28,17 @@ interface UsuarioRow {
   nombre: string;
   rol: RolUsuario;
   activo: number;
+  rolesExtra?: RolUsuario[];
+  overridesCount?: number;
+}
+
+interface UserAccessResponse {
+  usuario: { id: number; email: string; nombre: string; rol: RolUsuario; activo: boolean };
+  rolesExtra: RolUsuario[];
+  roles: RolUsuario[];
+  permisosPorRoles: string[];
+  overrides: Record<string, boolean>;
+  permisosEfectivos: string[];
 }
 
 interface SeedPayload {
@@ -116,6 +128,57 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
   const [uRol, setURol] = useState<RolUsuario>('DOCENTE');
   const [uActivo, setUActivo] = useState(true);
   const [savingUser, setSavingUser] = useState(false);
+
+  // Modal Roles Múltiples y Permisos Individuales por Usuario
+  const [accessModalUser, setAccessModalUser] = useState<UsuarioRow | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [accessSaving, setAccessSaving] = useState(false);
+  const [accessRolesExtra, setAccessRolesExtra] = useState<RolUsuario[]>([]);
+  const [accessPermisosPorRoles, setAccessPermisosPorRoles] = useState<Set<string>>(new Set());
+  const [accessOverrides, setAccessOverrides] = useState<Record<string, boolean>>({});
+  const [accessSearch, setAccessSearch] = useState('');
+
+  const openUserAccessModal = async (u: UsuarioRow) => {
+    setAccessModalUser(u);
+    setAccessLoading(true);
+    setAccessSearch('');
+    try {
+      const res = await apiFetch<UserAccessResponse>(`/api/admin/usuarios/${u.id}/accesos`);
+      setAccessRolesExtra(res.rolesExtra ?? []);
+      setAccessPermisosPorRoles(new Set(res.permisosPorRoles ?? []));
+      setAccessOverrides(res.overrides ?? {});
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Error cargando permisos del usuario', 'error');
+      setAccessModalUser(null);
+    } finally {
+      setAccessLoading(false);
+    }
+  };
+
+  const handleSaveUserAccess = async () => {
+    if (!accessModalUser) return;
+    setAccessSaving(true);
+    try {
+      const overridesArr = Object.entries(accessOverrides).map(([permiso, habilitado]) => ({
+        permiso,
+        habilitado,
+      }));
+      await apiFetch(`/api/admin/usuarios/${accessModalUser.id}/accesos`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          rolesExtra: accessRolesExtra,
+          overrides: overridesArr,
+        }),
+      });
+      notify(`Roles y permisos individuales de ${accessModalUser.nombre} actualizados.`, 'success');
+      setAccessModalUser(null);
+      await loadData();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Error guardando accesos del usuario', 'error');
+    } finally {
+      setAccessSaving(false);
+    }
+  };
 
   // Seed Data Manual Uploader state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -690,20 +753,47 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                     </td>
                     <td className="py-2.5 pr-3 font-mono text-[11px] text-[var(--text-muted)]">{u.email}</td>
                     <td className="py-2.5 pr-3">
-                      <select
-                        value={u.rol}
-                        disabled={isSelf}
-                        onChange={(e) => handleRoleChange(u.id, e.target.value as RolUsuario)}
-                        title={isSelf ? 'No podés cambiar tu propio rol' : undefined}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
-                      >
-                        {(Object.keys(ROL_LABELS) as RolUsuario[]).map((r) => (
-                          <option key={r} value={r}>{ROL_LABELS[r]}</option>
-                        ))}
-                      </select>
+                      <div className="flex flex-col gap-1">
+                        <select
+                          value={u.rol}
+                          disabled={isSelf}
+                          onChange={(e) => handleRoleChange(u.id, e.target.value as RolUsuario)}
+                          title={isSelf ? 'No podés cambiar tu propio rol' : undefined}
+                          className="w-fit rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-55"
+                        >
+                          {(Object.keys(ROL_LABELS) as RolUsuario[]).map((r) => (
+                            <option key={r} value={r}>{ROL_LABELS[r]}</option>
+                          ))}
+                        </select>
+                        {((u.rolesExtra && u.rolesExtra.length > 0) || (u.overridesCount ?? 0) > 0) && (
+                          <div className="flex flex-wrap gap-1">
+                            {(u.rolesExtra ?? []).map((r) => (
+                              <span
+                                key={r}
+                                className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]"
+                              >
+                                +{ROL_LABELS[r]}
+                              </span>
+                            ))}
+                            {(u.overridesCount ?? 0) > 0 && (
+                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                {u.overridesCount} permiso(s) indiv.
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </td>
                     <td className="py-2.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openUserAccessModal(u)}
+                          title="Asignar múltiples roles (suplencias/licencias) y permisos individuales"
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent)] hover:opacity-90"
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" /> Roles y Permisos
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -853,6 +943,211 @@ make restore FILE=backups/siga820-YYYYMMDD.sql.gz`}
                   </button>
                 </div>
               </form>
+            </div>
+          )}
+
+          {/* Modal Roles Múltiples y Permisos Individuales */}
+          {accessModalUser && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+              <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[var(--border)] px-6 py-4">
+                  <div>
+                    <h4 className="font-display text-base font-bold">
+                      Roles Múltiples y Permisos Individuales
+                    </h4>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {accessModalUser.nombre} ({accessModalUser.email}) · Rol principal:{' '}
+                      <strong>{ROL_LABELS[accessModalUser.rol]}</strong>
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setAccessModalUser(null)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {accessLoading ? (
+                  <div className="flex items-center justify-center py-12">
+                    <RefreshCw className="h-6 w-6 animate-spin text-[var(--accent)]" />
+                  </div>
+                ) : (
+                  <div className="flex-1 space-y-5 overflow-y-auto px-6 py-4">
+                    {/* Sección 1: Roles adicionales */}
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-4">
+                      <p className="text-xs font-bold text-[var(--text)]">
+                        Roles adicionales (ideal para licencias y suplencias)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        Los permisos efectivos son la <strong>unión</strong> de todos los roles activos del usuario.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {(Object.keys(ROL_LABELS) as RolUsuario[])
+                          .filter((r) => r !== accessModalUser.rol)
+                          .map((r) => {
+                            const checked = accessRolesExtra.includes(r);
+                            return (
+                              <label
+                                key={r}
+                                className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                                  checked
+                                    ? 'border-[#0D9488] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setAccessRolesExtra((prev) =>
+                                      prev.includes(r) ? prev.filter((x) => x !== r) : [...prev, r],
+                                    )
+                                  }
+                                />
+                                {ROL_LABELS[r]}
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+
+                    {/* Sección 2: Permisos individuales */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-[var(--text)]">
+                            Permisos individuales por usuario (sobreescriben los roles)
+                          </p>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Ej.: otorgar <code className="font-mono">bedelia:inscribir_carrera</code> a un Bedel sin darle todo el rol Secretaría.
+                          </p>
+                        </div>
+                        <input
+                          type="search"
+                          value={accessSearch}
+                          onChange={(e) => setAccessSearch(e.target.value)}
+                          placeholder="Filtrar permiso (ej. bedelia)..."
+                          className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
+                        />
+                      </div>
+
+                      <div className="divide-y divide-[var(--border)]/60 rounded-xl border border-[var(--border)]">
+                        {RBAC_PERMISOS.filter((p) => {
+                          const q = accessSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            p.codigo.toLowerCase().includes(q) ||
+                            p.nombre.toLowerCase().includes(q) ||
+                            p.descripcion.toLowerCase().includes(q)
+                          );
+                        }).map((p) => {
+                          const inherited = accessPermisosPorRoles.has(p.codigo);
+                          const hasOverride = Object.prototype.hasOwnProperty.call(
+                            accessOverrides,
+                            p.codigo,
+                          );
+                          const state: 'inherit' | 'grant' | 'revoke' = !hasOverride
+                            ? 'inherit'
+                            : accessOverrides[p.codigo]
+                              ? 'grant'
+                              : 'revoke';
+
+                          return (
+                            <div
+                              key={p.codigo}
+                              className="flex flex-col gap-2 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-xs font-semibold text-[var(--text)]">
+                                    {p.nombre}
+                                  </span>
+                                  <code className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                                    {p.codigo}
+                                  </code>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                      inherited
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                                    }`}
+                                  >
+                                    {inherited ? 'Por rol ✓' : 'No heredado'}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                  {p.descripcion}
+                                </p>
+                              </div>
+                              <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-[var(--border)] text-[11px] font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAccessOverrides((prev) => {
+                                      const next = { ...prev };
+                                      delete next[p.codigo];
+                                      return next;
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 transition ${
+                                    state === 'inherit'
+                                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                                      : 'bg-[var(--bg)] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]'
+                                  }`}
+                                >
+                                  Heredado
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAccessOverrides((prev) => ({ ...prev, [p.codigo]: true }))
+                                  }
+                                  className={`border-l border-[var(--border)] px-2.5 py-1 transition ${
+                                    state === 'grant'
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-[var(--bg)] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]'
+                                  }`}
+                                >
+                                  Otorgar (+)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAccessOverrides((prev) => ({ ...prev, [p.codigo]: false }))
+                                  }
+                                  className={`border-l border-[var(--border)] px-2.5 py-1 transition ${
+                                    state === 'revoke'
+                                      ? 'bg-rose-600 text-white'
+                                      : 'bg-[var(--bg)] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]'
+                                  }`}
+                                >
+                                  Revocar (-)
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-6 py-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setAccessModalUser(null)}
+                    className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={accessSaving || accessLoading}
+                    onClick={handleSaveUserAccess}
+                    className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#0D9488]"
+                  >
+                    {accessSaving ? 'Guardando...' : 'Guardar Roles y Permisos'}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

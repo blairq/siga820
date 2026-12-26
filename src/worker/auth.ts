@@ -2,7 +2,9 @@ import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { z } from 'zod';
 import {
+  ADMIN_LOCKED_PERMISSIONS,
   ALL_PERMISO_CODIGOS,
+  PERMISO_BY_CODIGO,
   mergeMatrixWithOverrides,
   type PermisoCodigo,
   type RbacOverrideRow,
@@ -289,13 +291,15 @@ export function requireRoles(
     if (!user) {
       return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
     }
-    if (user.rol === 'AUDITORIA' && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    const userRoles = await getUserRoles(c.env.DB, user.userId, user.rol);
+    const isOnlyAuditoria = userRoles.length === 1 && userRoles[0] === 'AUDITORIA';
+    if (isOnlyAuditoria && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
       return c.json(
         { error: 'El rol AUDITORIA es estrictamente de solo lectura.' },
         403,
       );
     }
-    if (!allowed.has(user.rol)) {
+    if (!userRoles.some((r) => allowed.has(r))) {
       return c.json(
         { error: 'Permisos insuficientes para realizar esta operación.' },
         403,
@@ -320,6 +324,55 @@ export async function ensureRbacTable(db: D1Database): Promise<void> {
     .run();
 }
 
+export async function ensureUserRbacTables(db: D1Database): Promise<void> {
+  await ensureRbacTable(db);
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS usuario_roles (
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        rol TEXT NOT NULL CHECK (rol IN ('ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA')),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (usuario_id, rol)
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS usuario_permisos (
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        permiso TEXT NOT NULL,
+        habilitado INTEGER NOT NULL CHECK (habilitado IN (0, 1)),
+        updated_by INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        PRIMARY KEY (usuario_id, permiso)
+      )`,
+    )
+    .run();
+}
+
+export async function getUserRoles(
+  db: D1Database,
+  userId: number,
+  primaryRole: RolUsuario,
+): Promise<RolUsuario[]> {
+  const roles = new Set<RolUsuario>([primaryRole]);
+  if (userId > 0) {
+    try {
+      await ensureUserRbacTables(db);
+      const { results } = await db
+        .prepare(`SELECT rol FROM usuario_roles WHERE usuario_id = ?`)
+        .bind(userId)
+        .all<{ rol: RolUsuario }>();
+      for (const row of results ?? []) {
+        if (row.rol) roles.add(row.rol);
+      }
+    } catch {
+      // Fallback al rol primario si la BD aún no fue inicializada
+    }
+  }
+  return Array.from(roles);
+}
+
 export async function getEffectivePermissionsForRole(
   db: D1Database,
   rol: RolUsuario,
@@ -338,6 +391,60 @@ export async function getEffectivePermissionsForRole(
   return granted;
 }
 
+export async function getEffectivePermissionsForUser(
+  db: D1Database,
+  userId: number,
+  primaryRole: RolUsuario,
+): Promise<{ roles: RolUsuario[]; permisos: Set<PermisoCodigo> }> {
+  await ensureUserRbacTables(db);
+  const roles = await getUserRoles(db, userId, primaryRole);
+  const { results: roleOverrides } = await db
+    .prepare(`SELECT rol, permiso, habilitado FROM rbac_rol_permisos`)
+    .all<RbacOverrideRow>();
+  const matrix = mergeMatrixWithOverrides(roleOverrides ?? []);
+
+  // Unión de permisos de todos los roles asignados al usuario
+  const granted = new Set<PermisoCodigo>();
+  for (const r of roles) {
+    const roleMap = matrix[r];
+    if (!roleMap) continue;
+    for (const code of ALL_PERMISO_CODIGOS) {
+      if (roleMap[code]) granted.add(code);
+    }
+  }
+
+  // Overrides individuales por usuario (habilitado=1 otorga, habilitado=0 revoca)
+  if (userId > 0) {
+    const { results: userOverrides } = await db
+      .prepare(`SELECT permiso, habilitado FROM usuario_permisos WHERE usuario_id = ?`)
+      .bind(userId)
+      .all<{ permiso: string; habilitado: number }>();
+    for (const ov of userOverrides ?? []) {
+      const perm = ov.permiso as PermisoCodigo;
+      if (!PERMISO_BY_CODIGO.has(perm)) continue;
+      if (ov.habilitado === 1) granted.add(perm);
+      else granted.delete(perm);
+    }
+  }
+
+  // Guardrails invariables:
+  // 1) Si el usuario posee rol ADMIN, no puede perder permisos anti-lockout
+  if (roles.includes('ADMIN')) {
+    for (const locked of ADMIN_LOCKED_PERMISSIONS) {
+      granted.add(locked);
+    }
+  }
+  // 2) Si el usuario es exclusivamente AUDITORIA, jamás puede ejecutar mutaciones
+  if (roles.length === 1 && roles[0] === 'AUDITORIA') {
+    for (const code of ALL_PERMISO_CODIGOS) {
+      const def = PERMISO_BY_CODIGO.get(code);
+      if (def?.esMutacion) granted.delete(code);
+    }
+  }
+
+  return { roles, permisos: granted };
+}
+
 export function requirePermission(
   permiso: PermisoCodigo,
 ): MiddlewareHandler<{ Bindings: Env; Variables: AppVars }> {
@@ -346,11 +453,15 @@ export function requirePermission(
     if (!user) {
       return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
     }
-    const effective = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: effective } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (!effective.has(permiso)) {
       return c.json(
         {
-          error: `Permiso insuficiente (${permiso}). Consultá la matriz RBAC con Administración.`,
+          error: `Permiso insuficiente (${permiso}). Consultá la matriz RBAC o permisos individuales con Administración.`,
           permisoRequerido: permiso,
         },
         403,
@@ -368,7 +479,11 @@ export function requireAnyPermission(
     if (!user) {
       return c.json({ error: 'No autenticado. Iniciá sesión para continuar.' }, 401);
     }
-    const effective = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: effective } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (!permisos.some((p) => effective.has(p))) {
       return c.json(
         {
@@ -396,10 +511,13 @@ export const rejectAuditoriaMutations: MiddlewareHandler<{
     c.req.path !== '/api/auth/logout' &&
     c.req.path !== '/api/auth/demo-login'
   ) {
-    return c.json(
-      { error: 'Acceso denegado: la cuenta de AUDITORIA es estrictamente de solo lectura.' },
-      403,
-    );
+    const roles = await getUserRoles(c.env.DB, user.userId, user.rol);
+    if (roles.length === 1 && roles[0] === 'AUDITORIA') {
+      return c.json(
+        { error: 'Acceso denegado: la cuenta de AUDITORIA es estrictamente de solo lectura.' },
+        403,
+      );
+    }
   }
   await next();
 };
@@ -502,8 +620,11 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
       return c.json({ authenticated: false, authMode, user: null }, 200);
     }
     let permisos: string[];
+    let roles: RolUsuario[] = [user.rol];
     try {
-      permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, user.rol));
+      const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
+      roles = eff.roles;
+      permisos = Array.from(eff.permisos);
     } catch {
       permisos = user.rol === 'ADMIN' ? [...ALL_PERMISO_CODIGOS] : [];
     }
@@ -536,8 +657,9 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
         userId: user.userId,
         email: user.email,
         rol: user.rol,
+        roles,
         nombre: user.nombre,
-        readOnly: user.rol === 'AUDITORIA',
+        readOnly: roles.length === 1 && roles[0] === 'AUDITORIA',
         permisos,
         planesCoordinados,
       },

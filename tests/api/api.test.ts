@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(29);
+      expect(Object.keys(backupJson.tablas).length).toBe(31);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -743,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(31);
+      expect(body.permisos.length).toBe(32);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1631,6 +1631,88 @@ describe('SIGA 820 API Integration Tests', () => {
         cookie: secCookie,
       });
       expect(secDel.status).toBe(200);
+    });
+  });
+
+  describe('Multi-rol, Permisos Individuales por Usuario y Bedelía (Inscripción Multi-Carrera)', () => {
+    it('permite otorgar bedelia:inscribir_carrera a un usuario individual y asignar roles múltiples', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+
+      // 1. DOCENTE por defecto NO tiene bedelia:inscribir_carrera -> 403 al crear estudiante
+      const blocked = await api('POST', '/api/secretaria/estudiantes', {
+        cookie: docCookie,
+        body: {
+          dni: '44998877',
+          apellido: 'Bedelia',
+          nombre: 'Prueba',
+          planCodigo: 'Multimedios2022',
+          cohorte: 2026,
+        },
+      });
+      expect(blocked.status).toBe(403);
+
+      // 2. Obtener ID del usuario docente
+      const meDocBefore = (await (await api('GET', '/api/auth/me', { cookie: docCookie })).json()) as {
+        user: { id: number; roles: string[]; permisos: string[] };
+      };
+      const docId = meDocBefore.user.id;
+      expect(meDocBefore.user.roles).toEqual(['DOCENTE']);
+      expect(meDocBefore.user.permisos).not.toContain('bedelia:inscribir_carrera');
+
+      // 3. Admin le otorga SOLO el permiso individual bedelia:inscribir_carrera (sin darle rol SECRETARIA)
+      const grantRes = await api('PUT', `/api/admin/usuarios/${docId}/accesos`, {
+        cookie: adminCookie,
+        body: {
+          rolesExtra: [],
+          overrides: [{ permiso: 'bedelia:inscribir_carrera', habilitado: true }],
+        },
+      });
+      expect(grantRes.status).toBe(200);
+
+      // 4. Ahora DOCENTE puede dar de alta estudiante + cuenta institucional e inscribirlo en una 2da carrera
+      const createdRes = await api('POST', '/api/secretaria/estudiantes', {
+        cookie: docCookie,
+        body: {
+          dni: '44998877',
+          apellido: 'Bedelia',
+          nombre: 'Prueba',
+          emailContacto: 'bedelia.prueba@isettrelew.edu.ar',
+          planCodigo: 'Multimedios2022',
+          cohorte: 2026,
+          crearUsuario: true,
+        },
+      });
+      expect(createdRes.status).toBe(201);
+      const created = (await createdRes.json()) as { id: number; usuarioId: number | null };
+      expect(created.usuarioId).toBeGreaterThan(0);
+
+      const addCarreraRes = await api('POST', `/api/secretaria/estudiantes/${created.id}/carreras`, {
+        cookie: docCookie,
+        body: { planCodigo: 'Logística2023', cohorte: 2026, estado: 'REGULAR' },
+      });
+      expect(addCarreraRes.status).toBe(201);
+
+      // 5. Admin le asigna un segundo rol (SECRETARIA por licencia) y verificamos unión en /api/auth/me
+      const multiRoleRes = await api('PUT', `/api/admin/usuarios/${docId}/accesos`, {
+        cookie: adminCookie,
+        body: { rolesExtra: ['SECRETARIA'], overrides: [] },
+      });
+      expect(multiRoleRes.status).toBe(200);
+
+      const meDocAfter = (await (await api('GET', '/api/auth/me', { cookie: docCookie })).json()) as {
+        user: { roles: string[]; permisos: string[] };
+      };
+      expect(meDocAfter.user.roles).toContain('DOCENTE');
+      expect(meDocAfter.user.roles).toContain('SECRETARIA');
+      expect(meDocAfter.user.permisos).toContain('bedelia:inscribir_carrera');
+      expect(meDocAfter.user.permisos).toContain('organigrama:editar');
+
+      // Limpiar accesos del usuario demo
+      await api('PUT', `/api/admin/usuarios/${docId}/accesos`, {
+        cookie: adminCookie,
+        body: { rolesExtra: [], overrides: [] },
+      });
     });
   });
 });

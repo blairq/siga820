@@ -31,6 +31,8 @@ import {
 } from '../domain';
 import {
   ensureRbacTable,
+  ensureUserRbacTables,
+  getEffectivePermissionsForUser,
   registerAuthRoutes,
   rejectAuditoriaMutations,
   requireAnyPermission,
@@ -72,6 +74,8 @@ const ALL_TABLES = [
   'calificaciones',
   'documentos_estudiante',
   'rbac_rol_permisos',
+  'usuario_roles',
+  'usuario_permisos',
   'programas_materia',
   'catedra_documentos',
   'documentos_portal',
@@ -541,6 +545,34 @@ const crearEstudianteSchema = z.object({
   trayectoIntroductorio: z.boolean().optional().default(true),
   planCodigo: z.string().trim().min(2).max(60).optional(),
   cohorte: z.coerce.number().int().min(2000).max(2100).optional(),
+  crearUsuario: z.boolean().optional().default(false),
+});
+
+const inscribirCarreraEstudianteSchema = z.object({
+  planCodigo: z.string().trim().min(2).max(60),
+  cohorte: z.coerce.number().int().min(2000).max(2100).optional(),
+  estado: z
+    .enum(['REGULAR', 'EGRESADO', 'PASE', 'BAJA', 'REINCORPORADO'])
+    .optional()
+    .default('REGULAR'),
+});
+
+const actualizarAccesosUsuarioSchema = z.object({
+  rolesExtra: z
+    .array(z.enum(['ESTUDIANTE', 'DOCENTE', 'SECRETARIA', 'ADMIN', 'AUDITORIA']))
+    .max(5)
+    .optional()
+    .default([]),
+  overrides: z
+    .array(
+      z.object({
+        permiso: z.string().trim().min(3).max(80),
+        habilitado: z.boolean(),
+      }),
+    )
+    .max(100)
+    .optional()
+    .default([]),
 });
 
 const crearVentanaSchema = z.object({
@@ -2474,7 +2506,12 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* ---------------------------------------------------------------- */
   app.get(
     '/api/secretaria/estudiantes',
-    requirePermission('estadisticas:ver'),
+    requireAnyPermission([
+      'estadisticas:ver',
+      'estudiantes:gestionar',
+      'bedelia:inscribir_carrera',
+      'trayectoria:ver_todos',
+    ]),
     async (c) => {
       const q = (c.req.query('q') ?? '').trim();
       const planCodigo = (c.req.query('plan') ?? '').trim();
@@ -2619,7 +2656,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
 
   app.post(
     '/api/secretaria/estudiantes',
-    requirePermission('estudiantes:gestionar'),
+    requireAnyPermission(['estudiantes:gestionar', 'bedelia:inscribir_carrera']),
     async (c) => {
       const body = await c.req.json().catch(() => null);
       const parsed = crearEstudianteSchema.safeParse(body);
@@ -2641,13 +2678,35 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         return c.json({ error: `Ya existe un estudiante registrado con DNI ${dni}.` }, 409);
       }
 
+      // Opcional: crear o vincular cuenta institucional en usuarios
+      let usuarioIdVinculado: number | null = null;
+      if (d.crearUsuario && d.emailContacto) {
+        const emailNorm = d.emailContacto.trim().toLowerCase();
+        const existingUser = await c.env.DB.prepare(
+          `SELECT id FROM usuarios WHERE LOWER(email) = ? LIMIT 1`,
+        )
+          .bind(emailNorm)
+          .first<{ id: number }>();
+        if (existingUser) {
+          usuarioIdVinculado = existingUser.id;
+        } else {
+          const uIns = await c.env.DB.prepare(
+            `INSERT INTO usuarios (email, nombre, rol, activo) VALUES (?, ?, 'ESTUDIANTE', 1)`,
+          )
+            .bind(emailNorm, `${d.nombre} ${d.apellido}`.trim())
+            .run();
+          usuarioIdVinculado = Number(uIns.meta.last_row_id);
+        }
+      }
+
       const ins = await c.env.DB.prepare(
         `INSERT INTO estudiantes
-         (dni, apellido, nombre, email_contacto, telefono, fecha_nacimiento,
+         (usuario_id, dni, apellido, nombre, email_contacto, telefono, fecha_nacimiento,
           ciudad_nacimiento, provincia_nacimiento, pais_nacimiento, condicion_ingreso, trayecto_introductorio)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
+          usuarioIdVinculado,
           dni,
           d.apellido,
           d.nombre,
@@ -2684,10 +2743,91 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         accion: 'ALTA_ESTUDIANTE',
         entidad: 'estudiantes',
         entidadId: estudianteId,
-        detalle: { dni, apellido: d.apellido, nombre: d.nombre, planCodigo: d.planCodigo ?? null },
+        detalle: {
+          dni,
+          apellido: d.apellido,
+          nombre: d.nombre,
+          planCodigo: d.planCodigo ?? null,
+          usuarioIdVinculado,
+        },
       });
 
-      return c.json({ ok: true, id: estudianteId, dni }, 201);
+      return c.json({ ok: true, id: estudianteId, dni, usuarioId: usuarioIdVinculado }, 201);
+    },
+  );
+
+  app.post(
+    '/api/secretaria/estudiantes/:id/carreras',
+    requireAnyPermission(['bedelia:inscribir_carrera', 'estudiantes:gestionar']),
+    async (c) => {
+      const estudianteId = Number(c.req.param('id'));
+      if (!Number.isInteger(estudianteId) || estudianteId <= 0) {
+        return c.json({ error: 'ID de estudiante inválido.' }, 400);
+      }
+      const body = await c.req.json().catch(() => null);
+      const parsed = inscribirCarreraEstudianteSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de inscripción a carrera inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+
+      const est = await c.env.DB.prepare(
+        `SELECT id, dni, apellido, nombre FROM estudiantes WHERE id = ? LIMIT 1`,
+      )
+        .bind(estudianteId)
+        .first<{ id: number; dni: string; apellido: string; nombre: string }>();
+      if (!est) return c.json({ error: 'Estudiante no encontrado.' }, 404);
+
+      const plan = await c.env.DB.prepare(
+        `SELECT id, codigo, nombre_corto FROM planes_estudio WHERE codigo = ? LIMIT 1`,
+      )
+        .bind(parsed.data.planCodigo)
+        .first<{ id: number; codigo: string; nombre_corto: string }>();
+      if (!plan) return c.json({ error: 'Plan de estudio no encontrado.' }, 404);
+
+      const cohorte = parsed.data.cohorte ?? new Date().getUTCFullYear();
+      const dup = await c.env.DB.prepare(
+        `SELECT id FROM inscripciones_carrera WHERE estudiante_id = ? AND plan_id = ? AND cohorte = ? LIMIT 1`,
+      )
+        .bind(estudianteId, plan.id, cohorte)
+        .first<{ id: number }>();
+      if (dup) {
+        return c.json(
+          { error: `El estudiante ya está inscripto en ${plan.nombre_corto} (cohorte ${cohorte}).` },
+          409,
+        );
+      }
+
+      const ins = await c.env.DB.prepare(
+        `INSERT INTO inscripciones_carrera (estudiante_id, plan_id, cohorte, estado, fecha_inscripcion)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+        .bind(estudianteId, plan.id, cohorte, parsed.data.estado, todayIsoDate())
+        .run();
+
+      await writeAudit(c, {
+        accion: 'INSCRIPCION_CARRERA_BEDELIA',
+        entidad: 'inscripciones_carrera',
+        entidadId: Number(ins.meta.last_row_id),
+        detalle: {
+          estudianteId,
+          dni: est.dni,
+          planCodigo: plan.codigo,
+          cohorte,
+          estado: parsed.data.estado,
+        },
+      });
+
+      return c.json(
+        {
+          ok: true,
+          inscripcionCarreraId: Number(ins.meta.last_row_id),
+          planCodigo: plan.codigo,
+          planNombre: plan.nombre_corto,
+          cohorte,
+          estado: parsed.data.estado,
+        },
+        201,
+      );
     },
   );
 
@@ -3532,14 +3672,177 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* Administración: usuarios, roles, cátedras, parejas pedagógicas   */
   /* ---------------------------------------------------------------- */
   app.get('/api/admin/usuarios', requirePermission('usuarios:gestionar'), async (c) => {
-    const { results } = await c.env.DB.prepare(
-      `SELECT id, email, nombre, rol, activo, avatar_url, created_at, updated_at
-       FROM usuarios
-       ORDER BY rol ASC, nombre ASC`,
-    ).all();
+    await ensureUserRbacTables(c.env.DB);
+    const [usersRes, extraRolesRes, userPermsRes] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT id, email, nombre, rol, activo, avatar_url, created_at, updated_at
+         FROM usuarios
+         ORDER BY rol ASC, nombre ASC`,
+      ).all<Record<string, unknown>>(),
+      c.env.DB.prepare(`SELECT usuario_id, rol FROM usuario_roles`).all<{
+        usuario_id: number;
+        rol: RolUsuario;
+      }>(),
+      c.env.DB.prepare(
+        `SELECT usuario_id, COUNT(*) AS cnt FROM usuario_permisos GROUP BY usuario_id`,
+      ).all<{ usuario_id: number; cnt: number }>(),
+    ]);
 
-    return c.json({ usuarios: results ?? [] });
+    const rolesMap = new Map<number, RolUsuario[]>();
+    for (const r of extraRolesRes.results ?? []) {
+      const list = rolesMap.get(r.usuario_id) ?? [];
+      list.push(r.rol);
+      rolesMap.set(r.usuario_id, list);
+    }
+    const overridesCountMap = new Map<number, number>();
+    for (const p of userPermsRes.results ?? []) {
+      overridesCountMap.set(p.usuario_id, Number(p.cnt ?? 0));
+    }
+
+    const usuarios = (usersRes.results ?? []).map((u) => {
+      const uid = Number(u.id);
+      const primaryRol = u.rol as RolUsuario;
+      const rolesExtra = (rolesMap.get(uid) ?? []).filter((r) => r !== primaryRol);
+      return {
+        ...u,
+        rolesExtra,
+        overridesCount: overridesCountMap.get(uid) ?? 0,
+      };
+    });
+
+    return c.json({ usuarios });
   });
+
+  app.get(
+    '/api/admin/usuarios/:id/accesos',
+    requireAnyPermission(['usuarios:gestionar', 'rbac:gestionar']),
+    async (c) => {
+      const targetId = Number(c.req.param('id'));
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        return c.json({ error: 'ID de usuario inválido.' }, 400);
+      }
+      await ensureUserRbacTables(c.env.DB);
+      const usuario = await c.env.DB.prepare(
+        `SELECT id, email, nombre, rol, activo FROM usuarios WHERE id = ? LIMIT 1`,
+      )
+        .bind(targetId)
+        .first<{ id: number; email: string; nombre: string; rol: RolUsuario; activo: number }>();
+      if (!usuario) return c.json({ error: 'Usuario no encontrado.' }, 404);
+
+      const [extraRolesRes, userOverridesRes, roleOverridesRes, effective] = await Promise.all([
+        c.env.DB.prepare(`SELECT rol FROM usuario_roles WHERE usuario_id = ?`)
+          .bind(targetId)
+          .all<{ rol: RolUsuario }>(),
+        c.env.DB.prepare(`SELECT permiso, habilitado FROM usuario_permisos WHERE usuario_id = ?`)
+          .bind(targetId)
+          .all<{ permiso: string; habilitado: number }>(),
+        c.env.DB.prepare(`SELECT rol, permiso, habilitado FROM rbac_rol_permisos`).all<RbacOverrideRow>(),
+        getEffectivePermissionsForUser(c.env.DB, targetId, usuario.rol),
+      ]);
+
+      const rolesExtra = (extraRolesRes.results ?? [])
+        .map((r) => r.rol)
+        .filter((r) => r !== usuario.rol);
+      const allRoles: RolUsuario[] = [usuario.rol, ...rolesExtra];
+      const matrix = mergeMatrixWithOverrides(roleOverridesRes.results ?? []);
+      const permisosPorRoles: string[] = [];
+      for (const code of ALL_PERMISO_CODIGOS) {
+        if (allRoles.some((r) => matrix[r]?.[code])) permisosPorRoles.push(code);
+      }
+
+      const overrides: Record<string, boolean> = {};
+      for (const ov of userOverridesRes.results ?? []) {
+        overrides[ov.permiso] = ov.habilitado === 1;
+      }
+
+      return c.json({
+        usuario: {
+          id: usuario.id,
+          email: usuario.email,
+          nombre: usuario.nombre,
+          rol: usuario.rol,
+          activo: usuario.activo === 1,
+        },
+        rolesExtra,
+        roles: effective.roles,
+        permisosPorRoles,
+        overrides,
+        permisosEfectivos: Array.from(effective.permisos),
+      });
+    },
+  );
+
+  app.put(
+    '/api/admin/usuarios/:id/accesos',
+    requireAnyPermission(['usuarios:gestionar', 'rbac:gestionar']),
+    async (c) => {
+      const targetId = Number(c.req.param('id'));
+      if (!Number.isInteger(targetId) || targetId <= 0) {
+        return c.json({ error: 'ID de usuario inválido.' }, 400);
+      }
+      const body = await c.req.json().catch(() => null);
+      const parsed = actualizarAccesosUsuarioSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de accesos inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      await ensureUserRbacTables(c.env.DB);
+      const usuario = await c.env.DB.prepare(
+        `SELECT id, email, nombre, rol FROM usuarios WHERE id = ? LIMIT 1`,
+      )
+        .bind(targetId)
+        .first<{ id: number; email: string; nombre: string; rol: RolUsuario }>();
+      if (!usuario) return c.json({ error: 'Usuario no encontrado.' }, 404);
+
+      const rolesExtra = Array.from(new Set(parsed.data.rolesExtra)).filter(
+        (r) => r !== usuario.rol,
+      );
+      const validOverrides = parsed.data.overrides.filter((o) =>
+        PERMISO_BY_CODIGO.has(o.permiso as PermisoCodigo),
+      );
+
+      // Reemplazar roles secundarios y overrides del usuario de forma limpia
+      await c.env.DB.prepare(`DELETE FROM usuario_roles WHERE usuario_id = ?`).bind(targetId).run();
+      for (const r of rolesExtra) {
+        await c.env.DB.prepare(`INSERT INTO usuario_roles (usuario_id, rol) VALUES (?, ?)`)
+          .bind(targetId, r)
+          .run();
+      }
+
+      const actor = c.get('user');
+      await c.env.DB.prepare(`DELETE FROM usuario_permisos WHERE usuario_id = ?`)
+        .bind(targetId)
+        .run();
+      for (const ov of validOverrides) {
+        await c.env.DB.prepare(
+          `INSERT INTO usuario_permisos (usuario_id, permiso, habilitado, updated_by)
+           VALUES (?, ?, ?, ?)`,
+        )
+          .bind(targetId, ov.permiso, ov.habilitado ? 1 : 0, actor?.userId ?? null)
+          .run();
+      }
+
+      const effective = await getEffectivePermissionsForUser(c.env.DB, targetId, usuario.rol);
+
+      await writeAudit(c, {
+        accion: 'ACTUALIZAR_ACCESOS_USUARIO',
+        entidad: 'usuarios',
+        entidadId: targetId,
+        detalle: {
+          email: usuario.email,
+          rolPrimario: usuario.rol,
+          rolesExtra,
+          overridesCount: validOverrides.length,
+        },
+      });
+
+      return c.json({
+        ok: true,
+        roles: effective.roles,
+        rolesExtra,
+        permisosEfectivos: Array.from(effective.permisos),
+      });
+    },
+  );
 
   app.patch('/api/admin/usuarios/:id/rol', requirePermission('usuarios:gestionar'), async (c) => {
     const targetId = Number(c.req.param('id'));
