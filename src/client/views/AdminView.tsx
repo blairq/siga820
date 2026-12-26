@@ -199,11 +199,14 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
+      const needsUsuarios = activeSection === 'usuarios';
       const [uRes, pRes] = await Promise.all([
-        apiFetch<{ usuarios: UsuarioRow[] }>('/api/admin/usuarios'),
+        needsUsuarios
+          ? apiFetch<{ usuarios: UsuarioRow[] }>('/api/admin/usuarios')
+          : Promise.resolve({ usuarios: [] as UsuarioRow[] }),
         apiFetch<{ vigentes: PlanResumen[]; historicos: PlanResumen[] }>('/api/planes'),
       ]);
-      setUsuarios(uRes.usuarios);
+      if (needsUsuarios) setUsuarios(uRes.usuarios);
       setPlanesVigentes(pRes.vigentes);
       setPlanesHistoricos(pRes.historicos);
     } catch (e) {
@@ -211,7 +214,7 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [activeSection, notify]);
 
   useEffect(() => {
     loadData();

@@ -221,9 +221,11 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
         apiFetch<{ mesas: MesaListRow[]; misPlanesCoordinados: number[] }>('/api/mesas-final'),
         apiFetch<{ vigentes: PlanResumen[]; planes: PlanResumen[] }>('/api/planes'),
         apiFetch<{ coordinadores: CoordinadorRow[] }>('/api/coordinadores'),
-        apiFetch<{ docentes: Array<{ id: number; nombreCompleto: string }> }>('/api/admin/docentes').catch(
-          () => ({ docentes: [] }),
-        ),
+        isAdmin || canManageGlobal
+          ? apiFetch<{ docentes: Array<{ id: number; nombreCompleto: string }> }>('/api/admin/docentes').catch(
+              () => ({ docentes: [] }),
+            )
+          : Promise.resolve({ docentes: [] as Array<{ id: number; nombreCompleto: string }> }),
       ]);
       setMesas(mRes.mesas);
       setMisPlanesCoord(mRes.misPlanesCoordinados ?? []);

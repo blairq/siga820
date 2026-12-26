@@ -428,11 +428,15 @@ export function App() {
   }
 
   const navItems = buildNavItemsForUser(user);
+  const allowedNavIds = new Set(navItems.map((n) => n.id));
+  const safeSection = allowedNavIds.has(activeSection)
+    ? activeSection
+    : getDefaultSectionForUser(user, navItems);
   const isSharedGestionSection =
-    activeSection === 'programas' ||
-    activeSection === 'doc_institucional' ||
-    activeSection === 'doc_academica' ||
-    activeSection === 'calendario_academico';
+    safeSection === 'programas' ||
+    safeSection === 'doc_institucional' ||
+    safeSection === 'doc_academica' ||
+    safeSection === 'calendario_academico';
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -590,79 +594,79 @@ export function App() {
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12">
-          {activeSection === 'catedras' ? (
+          {safeSection === 'catedras' ? (
             <CatedrasAbmView
               canEdit={hasPermission(user, 'catedras:administrar')}
               notify={notify}
             />
-          ) : activeSection === 'mesas' ? (
+          ) : safeSection === 'mesas' ? (
             <MesasFinalView
               isAdmin={userHasRole(user, 'ADMIN')}
               canManageGlobal={hasPermission(user, 'mesas:gestionar')}
               notify={notify}
             />
-          ) : activeSection === 'organigrama' ? (
+          ) : safeSection === 'organigrama' ? (
             <OrganigramaView notify={notify} />
           ) : isSharedGestionSection ? (
             <PortalGestionView
               mode={
-                activeSection === 'programas'
+                safeSection === 'programas'
                   ? 'programas'
-                  : activeSection === 'doc_institucional'
+                  : safeSection === 'doc_institucional'
                     ? 'institucional'
-                    : activeSection === 'doc_academica'
+                    : safeSection === 'doc_academica'
                       ? 'academica'
                       : 'calendario'
               }
               canEdit={
-                activeSection === 'programas'
+                safeSection === 'programas'
                   ? hasPermission(user, 'programas:gestionar')
-                  : activeSection === 'doc_institucional'
+                  : safeSection === 'doc_institucional'
                     ? hasPermission(user, 'doc_institucional:gestionar')
-                    : activeSection === 'doc_academica'
+                    : safeSection === 'doc_academica'
                       ? hasPermission(user, 'doc_academica:gestionar')
                       : hasPermission(user, 'calendario_academico:gestionar')
               }
               notify={notify}
             />
-          ) : activeSection === 'setup' ? (
+          ) : safeSection === 'setup' ? (
             <AdminSetupView notify={notify} />
-          ) : activeSection === 'avanzado' ? (
+          ) : safeSection === 'avanzado' ? (
             <AdminAvanzadoView notify={notify} />
-          ) : activeSection === 'asistente' && hasPermission(user, 'asistente:usar') ? (
+          ) : safeSection === 'asistente' && hasPermission(user, 'asistente:usar') ? (
             <GeminiChatWidget user={user} currentRoute={hashRoute.path} mode="page" />
-          ) : activeSection === 'mcp' ? (
+          ) : safeSection === 'mcp' ? (
             <McpTokensView notify={notify} />
-          ) : activeSection === 'auditoria' ? (
+          ) : safeSection === 'auditoria' ? (
             <AuditoriaView notify={notify} />
-          ) : activeSection === 'usuarios' ||
-            activeSection === 'rbac' ||
-            activeSection === 'seed' ||
-            activeSection === 'planes' ||
-            activeSection === 'backups' ? (
-            <AdminView activeSection={activeSection} currentUserId={user.id} notify={notify} />
-          ) : activeSection === 'resumen' ||
-            activeSection === 'estudiantes' ||
-            activeSection === 'validar-pdfs' ? (
+          ) : safeSection === 'usuarios' ||
+            safeSection === 'rbac' ||
+            safeSection === 'seed' ||
+            safeSection === 'planes' ||
+            safeSection === 'backups' ? (
+            <AdminView activeSection={safeSection} currentUserId={user.id} notify={notify} />
+          ) : safeSection === 'resumen' ||
+            safeSection === 'estudiantes' ||
+            safeSection === 'validar-pdfs' ? (
             <SecretariaView
               activeSection={
-                activeSection === 'resumen'
+                safeSection === 'resumen'
                   ? 'inicio'
-                  : activeSection === 'validar-pdfs'
+                  : safeSection === 'validar-pdfs'
                     ? 'documentos'
                     : 'estudiantes'
               }
               notify={notify}
             />
-          ) : activeSection === 'mis-catedras' || activeSection === 'privacidad' ? (
+          ) : safeSection === 'mis-catedras' || safeSection === 'privacidad' ? (
             <DocenteView
-              activeSection={activeSection === 'mis-catedras' ? 'inicio' : 'privacidad'}
+              activeSection={safeSection === 'mis-catedras' ? 'inicio' : 'privacidad'}
               canManageDocs={hasPermission(user, 'catedra_docs:gestionar')}
               notify={notify}
             />
           ) : (
             <EstudianteView
-              activeSection={activeSection === 'mi-trayectoria' ? 'inicio' : activeSection}
+              activeSection={safeSection === 'mi-trayectoria' ? 'inicio' : safeSection}
               onSectionChange={(sec) =>
                 setActiveSection(sec === 'inicio' ? 'mi-trayectoria' : sec)
               }
@@ -758,7 +762,7 @@ export function App() {
         </div>
       )}
 
-      {hasPermission(user, 'asistente:usar') && activeSection !== 'asistente' && (
+      {hasPermission(user, 'asistente:usar') && safeSection !== 'asistente' && (
         <GeminiChatWidget user={user} currentRoute={hashRoute.path} />
       )}
       <ToastStack toasts={toasts} />

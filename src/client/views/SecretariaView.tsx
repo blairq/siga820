@@ -167,6 +167,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
   }, [activeSection]);
 
   const loadEstudiantes = useCallback(async () => {
+    if (activeSection !== 'estudiantes' && activeSection !== 'inicio') return;
     setLoading(true);
     try {
       const params = new URLSearchParams({ page: String(page), limit: '15' });
@@ -185,7 +186,7 @@ export function SecretariaView({ activeSection, notify }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [page, query, planFilter, notify]);
+  }, [activeSection, page, query, planFilter, notify]);
 
   const loadDocs = useCallback(async () => {
     if (activeSection !== 'documentos') return;
