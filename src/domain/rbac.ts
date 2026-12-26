@@ -28,12 +28,13 @@ export type PermisoCodigo =
   | 'finales:inscribir'
   | 'inscripciones:excepcion'
   | 'ventanas:gestionar'
-  // Docencia (5)
+  // Docencia (6)
   | 'catedras:ver'
   | 'docente_privacidad:editar'
   | 'calificaciones:cargar'
   | 'docentes_contacto:ver_completo'
   | 'catedra_docs:gestionar'
+  | 'actas_final:cargar'
   // Documentos (3)
   | 'documentos:subir'
   | 'documentos:ver_todos'
@@ -282,6 +283,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'write',
     esMutacion: true,
   },
+  {
+    codigo: 'actas_final:cargar',
+    nombre: 'Escanear/cargar actas de final',
+    descripcion: 'Digitalizar con cámara o subir actas de mesas de examen final y registrar resultados.',
+    categoria: 'docencia',
+    riesgo: 'write',
+    esMutacion: true,
+  },
 
   // Documentos
   {
@@ -415,6 +424,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'docente_privacidad:editar',
     'calificaciones:cargar',
     'catedra_docs:gestionar',
+    'actas_final:cargar',
   ],
   SECRETARIA: [
     'trayectoria:ver_todos',
@@ -430,6 +440,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'calificaciones:cargar',
     'docentes_contacto:ver_completo',
     'catedra_docs:gestionar',
+    'actas_final:cargar',
     'documentos:subir',
     'documentos:ver_todos',
     'documentos:validar',

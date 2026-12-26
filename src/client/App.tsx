@@ -46,6 +46,7 @@ import { PortalGestionView } from './components/PortalGestionView';
 import { AdminSetupView } from './components/AdminSetupView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { McpTokensView } from './components/McpTokensView';
+import { MesasFinalView } from './components/MesasFinalView';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
@@ -91,6 +92,13 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
 
   if (isAuditoria || hasPermission(user, 'catedras:administrar')) {
     base.push({ id: 'catedras', label: 'Cátedras', icon: BookOpen });
+  }
+  if (
+    isAuditoria ||
+    hasPermission(user, 'mesas:gestionar') ||
+    hasPermission(user, 'actas_final:cargar')
+  ) {
+    base.push({ id: 'mesas', label: 'Mesas y Actas', icon: ClipboardCheck });
   }
   if (isAuditoria || hasPermission(user, 'programas:gestionar')) {
     base.push({ id: 'programas', label: 'Programas', icon: BookMarked });
@@ -467,6 +475,12 @@ export function App() {
           {activeSection === 'catedras' ? (
             <CatedrasAbmView
               canEdit={hasPermission(user, 'catedras:administrar')}
+              notify={notify}
+            />
+          ) : activeSection === 'mesas' ? (
+            <MesasFinalView
+              isAdmin={user.rol === 'ADMIN'}
+              canManageGlobal={hasPermission(user, 'mesas:gestionar')}
               notify={notify}
             />
           ) : isSharedGestionSection ? (

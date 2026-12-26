@@ -9,9 +9,9 @@ import {
 } from '@/domain/rbac';
 
 describe('RBAC catalog & guardrails', () => {
-  it('defines 28 unique permissions across all 6 categories', () => {
-    expect(RBAC_PERMISOS).toHaveLength(28);
-    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(28);
+  it('defines 29 unique permissions across all 6 categories', () => {
+    expect(RBAC_PERMISOS).toHaveLength(29);
+    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(29);
   });
 
   it('builds a clean default matrix for all 5 roles', () => {
@@ -24,6 +24,7 @@ describe('RBAC catalog & guardrails', () => {
     expect(m.DOCENTE['calificaciones:cargar']).toBe(true);
     expect(m.DOCENTE['docente_privacidad:editar']).toBe(true);
     expect(m.DOCENTE['catedra_docs:gestionar']).toBe(true);
+    expect(m.DOCENTE['actas_final:cargar']).toBe(true);
     expect(m.DOCENTE['programas:gestionar']).toBe(false);
     expect(m.SECRETARIA['inscripciones:excepcion']).toBe(true);
     expect(m.SECRETARIA['programas:gestionar']).toBe(true);
@@ -35,6 +36,7 @@ describe('RBAC catalog & guardrails', () => {
     expect(m.AUDITORIA['calificaciones:cargar']).toBe(false);
     expect(m.AUDITORIA['programas:gestionar']).toBe(false);
     expect(m.AUDITORIA['calendario_academico:gestionar']).toBe(false);
+    expect(m.AUDITORIA['actas_final:cargar']).toBe(false);
   });
 
   it('enforces anti-lockout on ADMIN and read-only on AUDITORIA', () => {

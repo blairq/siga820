@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(25);
+      expect(Object.keys(backupJson.tablas).length).toBe(28);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -743,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(28);
+      expect(body.permisos.length).toBe(29);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1388,6 +1388,167 @@ describe('SIGA 820 API Integration Tests', () => {
 
       const bootAfter = await bootCall('tools/call', { name: 'siga_setup_status', arguments: {} });
       expect(bootAfter.status).toBe(401);
+    });
+  });
+
+  describe('Coordinadores de Carrera, Mesas de Final, Actas Escaneadas y Relación Fecha ↔ Alumnos', () => {
+    it('allows career coordinator to open final dates, student to enroll, docente to scan acta and record linked results', async () => {
+      const docenteCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+      const secCookie = await loginAs('secretaria.demo@isettrelew.edu.ar');
+
+      // Asegurar ventana FINAL abierta hoy
+      const hoy = new Date().toISOString().slice(0, 10);
+      await api('POST', '/api/secretaria/ventanas', {
+        cookie: secCookie,
+        body: {
+          nombre: 'Ventana Test Finales',
+          tipo: 'FINAL',
+          fechaInicio: hoy,
+          fechaFin: '2099-12-31',
+          activa: true,
+        },
+      });
+
+      // Verificar que docente.demo es coordinador de Logística2023
+      const coordRes = await api('GET', '/api/coordinadores', { cookie: docenteCookie });
+      expect(coordRes.status).toBe(200);
+      const coordJson = (await coordRes.json()) as {
+        misPlanesCoordinados: Array<{ planId: number; planCodigo: string }>;
+      };
+      const coordLog = coordJson.misPlanesCoordinados.find((c) => c.planCodigo === 'Logística2023');
+      expect(coordLog).toBeDefined();
+
+      // 1) Coordinador de Logística2023 NO puede crear mesa en otro plan (Multimedios2022) -> 403
+      const multMat = await adapter.db
+        .prepare(
+          `SELECT m.id, m.plan_id FROM materias m
+           JOIN planes_estudio p ON p.id = m.plan_id
+           WHERE p.codigo = 'Multimedios2022' LIMIT 1`,
+        )
+        .first<{ id: number; plan_id: number }>();
+      expect(multMat).not.toBeNull();
+
+      const forbiddenMesa = await api('POST', '/api/mesas-final', {
+        cookie: docenteCookie,
+        body: {
+          planId: multMat!.plan_id,
+          materiaId: multMat!.id,
+          llamado: '2° Llamado Diciembre 2026',
+          fecha: '2026-12-18',
+          hora: '18:00',
+          aula: 'Aula 4',
+          estado: 'ABIERTA',
+        },
+      });
+      expect(forbiddenMesa.status).toBe(403);
+
+      // 2) Buscar una materia de Logística2023 donde el estudiante demo pueda rendir final
+      const estRes = await api('GET', '/api/estudiante/resumen', { cookie: estCookie });
+      expect(estRes.status).toBe(200);
+      const estData = (await estRes.json()) as {
+        estudiante: { id: number };
+        inscripcionesCarrera: Array<{
+          planId: number;
+          planCodigo: string;
+          materias: Array<{
+            materiaId: number;
+            final: { habilitada: boolean };
+          }>;
+        }>;
+      };
+      const logCarrera = estData.inscripcionesCarrera.find((c) => c.planCodigo === 'Logística2023');
+      expect(logCarrera).toBeDefined();
+      const targetMat = logCarrera!.materias.find((m) => m.final.habilitada);
+      expect(targetMat).toBeDefined();
+
+      // 3) Coordinador habilita nueva fecha de final en su carrera -> 201
+      const createMesa = await api('POST', '/api/mesas-final', {
+        cookie: docenteCookie,
+        body: {
+          planId: logCarrera!.planId,
+          materiaId: targetMat!.materiaId,
+          fecha: '2026-12-20',
+          hora: '18:30',
+          aula: 'Aula Magna',
+          llamado: '2° Llamado Diciembre 2026',
+          estado: 'ABIERTA',
+        },
+      });
+      expect(createMesa.status).toBe(201);
+      const mesaCreated = (await createMesa.json()) as { id: number };
+      expect(mesaCreated.id).toBeGreaterThan(0);
+
+      // 4) Estudiante se inscribe en la mesa habilitada
+      const inscRes = await api('POST', '/api/inscripciones/final', {
+        cookie: estCookie,
+        body: { mesaFinalId: mesaCreated.id },
+      });
+      expect(inscRes.status).toBe(201);
+
+      // 5) Docente sube el acta escaneada (PDF) de esa mesa
+      const actaRes = await api('POST', `/api/mesas-final/${mesaCreated.id}/actas`, {
+        cookie: docenteCookie,
+        body: {
+          numeroActa: 'ACTA-2026-088',
+          libro: 'Libro 12',
+          folio: 'Folio 45',
+          observaciones: 'Escaneada desde celular con firmas del tribunal',
+          nombreArchivo: 'acta-mesa-2026.pdf',
+          mimeType: 'application/pdf',
+          archivoBase64: makePdfBase64('Acta Final ISET 820'),
+        },
+      });
+      expect(actaRes.status).toBe(201);
+      const actaCreated = (await actaRes.json()) as { id: number };
+
+      // 6) Docente carga el resultado del alumno vinculado a esa fecha de final
+      const resResultado = await api('POST', `/api/mesas-final/${mesaCreated.id}/resultados`, {
+        cookie: docenteCookie,
+        body: {
+          estudianteId: estData.estudiante.id,
+          asistencia: 'PRESENTE',
+          condicion: 'Final',
+          nota: 9,
+          observaciones: 'Excelente defensa oral',
+        },
+      });
+      expect(resResultado.status).toBe(201);
+
+      // 7) Consultar el detalle de la fecha de final: alumnos vinculados + actas escaneadas
+      const detRes = await api('GET', `/api/mesas-final/${mesaCreated.id}/detalle`, {
+        cookie: docenteCookie,
+      });
+      expect(detRes.status).toBe(200);
+      const detJson = (await detRes.json()) as {
+        mesa: { id: number; aula: string; llamado: string };
+        alumnos: Array<{
+          estudianteId: number;
+          asistencia: string;
+          nota: number | null;
+          condicionResultado: string | null;
+          calificacionId: number | null;
+        }>;
+        actas: Array<{ id: number; numeroActa: string; libro: string; folio: string }>;
+      };
+      expect(detJson.mesa.id).toBe(mesaCreated.id);
+      expect(detJson.actas.length).toBe(1);
+      expect(detJson.actas[0].numeroActa).toBe('ACTA-2026-088');
+      const alumnoRow = detJson.alumnos.find((a) => a.estudianteId === estData.estudiante.id);
+      expect(alumnoRow).toBeDefined();
+      expect(alumnoRow!.asistencia).toBe('PRESENTE');
+      expect(alumnoRow!.nota).toBe(9);
+      expect(alumnoRow!.condicionResultado).toBe('Final');
+      expect(alumnoRow!.calificacionId).toBeGreaterThan(0);
+
+      // 8) Descargar el PDF del acta con headers de seguridad
+      const pdfRes = await api('GET', `/api/actas-final/${actaCreated.id}/archivo`, {
+        cookie: docenteCookie,
+      });
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+      expect(pdfRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(pdfRes.headers.get('content-security-policy')).toContain('sandbox');
     });
   });
 });

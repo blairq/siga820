@@ -977,6 +977,21 @@ export async function seedDemoData(db: D1Database): Promise<SeedDemoSummary> {
           .run();
       }
     }
+
+    // Coordinador de Carrera demo: Prof. Laura Ferreyra (docente.demo) coordina Logística2023
+    const hasCoordTable = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='coordinadores_carrera'")
+      .first<{ name: string }>();
+    if (hasCoordTable && docenteDemoUserId && planLogId) {
+      await db
+        .prepare(
+          `INSERT INTO coordinadores_carrera (usuario_id, plan_id, activo)
+           VALUES (?, ?, 1)
+           ON CONFLICT(usuario_id, plan_id) DO NOTHING`
+        )
+        .bind(docenteDemoUserId, planLogId)
+        .run();
+    }
   }
 
   // 11. Registro inicial de auditoría

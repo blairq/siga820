@@ -44,6 +44,7 @@ import { registerSetupRoutes } from './setup-routes';
 import { registerAbmRoutes } from './abm-routes';
 import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
 import { registerMcpRoutes } from './mcp-routes';
+import { registerMesasActasRoutes } from './mesas-actas-routes';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -76,6 +77,9 @@ const ALL_TABLES = [
   'catedra_notas',
   'calendario_feeds',
   'google_calendar_sync',
+  'coordinadores_carrera',
+  'actas_final',
+  'mesa_final_resultados',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -3924,6 +3928,13 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
            FROM documentos_estudiante`,
         ).all();
         tablas[table] = res.results ?? [];
+      } else if (table === 'actas_final' && !includeFiles) {
+        const res = await c.env.DB.prepare(
+          `SELECT id, mesa_final_id, numero_acta, libro, folio, nombre_archivo,
+                  mime_type, tamano_bytes, storage_mode, r2_key, observaciones, subido_por, created_at
+           FROM actas_final`,
+        ).all();
+        tablas[table] = res.results ?? [];
       } else if (table === 'google_calendar_sync') {
         // Nunca exportar refresh_token de Google OAuth en backups JSON
         const res = await c.env.DB.prepare(
@@ -4156,6 +4167,11 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* Servidor MCP Streamable HTTP (/api/mcp) + Tokens efímeros (12h)  */
   /* ---------------------------------------------------------------- */
   registerMcpRoutes(app);
+
+  /* ---------------------------------------------------------------- */
+  /* Coordinadores de Carrera, Mesas de Final, Resultados y Actas PDF */
+  /* ---------------------------------------------------------------- */
+  registerMesasActasRoutes(app);
 
   return app;
 }
