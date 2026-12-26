@@ -17,15 +17,60 @@ import {
 } from 'lucide-react';
 import { apiFetch, formatDateAR } from '../lib/api';
 
-type RomTab = 'padrones' | 'consejo' | 'evaluaciones' | 'concursos' | 'convenios' | 'libro';
+type RomTab = 'planta' | 'padrones' | 'consejo' | 'evaluaciones' | 'concursos' | 'convenios' | 'libro';
 
 interface Props {
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export function RomGestionView({ notify }: Props) {
-  const [tab, setTab] = useState<RomTab>('padrones');
+  const [tab, setTab] = useState<RomTab>('planta');
   const [loading, setLoading] = useState(false);
+
+  // Planta Funcional (MEC / SAE)
+  const [plantaData, setPlantaData] = useState<{
+    resumen: {
+      totalCatedras: number;
+      cubiertas: number;
+      vacantes: number;
+      conPuestoSae: number;
+      totalDocentes: number;
+    };
+    planta: Array<{
+      catedraId: number;
+      sede: string;
+      carrera: string;
+      codigoMinisterial: string | null;
+      anio: number;
+      materiaNumero: number;
+      codigoMateria: string | null;
+      materiaNombre: string;
+      regimen: string;
+      hcSemanales: number;
+      titularNombre: string | null;
+      titularSecuenciaMec: string | null;
+      suplenteNombre: string | null;
+      suplenteSecuenciaMec: string | null;
+      puestoSae: string | null;
+      estadoCobertura: string | null;
+      situacionMec: string | null;
+      situacionSae: string | null;
+    }>;
+    docentesCarga: Array<{
+      id: number;
+      dni: string | null;
+      nombreCompleto: string;
+      situacionRevista: string;
+      estadoCargaHoraria: string | null;
+      matTitular: number;
+      matSuplente: number;
+      hcTitular: number;
+      hcSuplente: number;
+      totalHc: number;
+    }>;
+  } | null>(null);
+  const [plantaFilter, setPlantaFilter] = useState('');
+  const [plantaSub, setPlantaSub] = useState<'catedras' | 'docentes'>('catedras');
 
   // Padrones
   const [padrones, setPadrones] = useState<{
@@ -221,7 +266,9 @@ export function RomGestionView({ notify }: Props) {
     async (t: RomTab) => {
       setLoading(true);
       try {
-        if (t === 'padrones') {
+        if (t === 'planta') {
+          setPlantaData(await apiFetch('/api/rom/planta-funcional'));
+        } else if (t === 'padrones') {
           setPadrones(await apiFetch('/api/rom/padrones'));
         } else if (t === 'consejo') {
           setConsejo(await apiFetch('/api/rom/consejo'));
@@ -317,9 +364,10 @@ export function RomGestionView({ notify }: Props) {
         <div className="mt-4 flex flex-wrap gap-2">
           {(
             [
+              { id: 'planta', label: 'Planta Funcional (MEC/SAE)', icon: ClipboardCheck },
               { id: 'padrones', label: 'Padrones Electorales', icon: Users },
               { id: 'consejo', label: 'Consejo Institucional', icon: Scale },
-              { id: 'evaluaciones', label: 'Evaluación Docente (Art. 75)', icon: ClipboardCheck },
+              { id: 'evaluaciones', label: 'Evaluación Docente (Art. 75)', icon: Award },
               { id: 'concursos', label: 'Concursos y Órdenes de Mérito', icon: Gavel },
               { id: 'convenios', label: 'Convenios PP (Arts. 89–92)', icon: Building2 },
               { id: 'libro', label: 'Libro Entradas/Salidas', icon: BookMarked },
@@ -343,6 +391,196 @@ export function RomGestionView({ notify }: Props) {
           })}
         </div>
       </div>
+
+      {/* TAB 0: PLANTA FUNCIONAL DOCENTE (MEC / SAE) */}
+      {tab === 'planta' && plantaData && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <div className="siga-card p-3.5">
+              <p className="text-[11px] font-bold uppercase text-[var(--text-muted)]">Cátedras Activas</p>
+              <p className="mt-1 font-display text-2xl font-extrabold">{plantaData.resumen.totalCatedras}</p>
+            </div>
+            <div className="siga-card p-3.5">
+              <p className="text-[11px] font-bold uppercase text-emerald-600">Cubiertas</p>
+              <p className="mt-1 font-display text-2xl font-extrabold text-emerald-600">{plantaData.resumen.cubiertas}</p>
+            </div>
+            <div className="siga-card p-3.5">
+              <p className="text-[11px] font-bold uppercase text-amber-600">Vacantes</p>
+              <p className="mt-1 font-display text-2xl font-extrabold text-amber-600">{plantaData.resumen.vacantes}</p>
+            </div>
+            <div className="siga-card p-3.5">
+              <p className="text-[11px] font-bold uppercase text-[var(--accent)]">Con Puesto SAE</p>
+              <p className="mt-1 font-display text-2xl font-extrabold">{plantaData.resumen.conPuestoSae}</p>
+            </div>
+            <div className="siga-card p-3.5">
+              <p className="text-[11px] font-bold uppercase text-[var(--text-muted)]">Docentes en Planta</p>
+              <p className="mt-1 font-display text-2xl font-extrabold">{plantaData.resumen.totalDocentes}</p>
+            </div>
+          </div>
+
+          <div className="siga-card p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPlantaSub('catedras')}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                    plantaSub === 'catedras'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'border border-[var(--border)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  Planta por Cátedra ({plantaData.planta.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlantaSub('docentes')}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                    plantaSub === 'docentes'
+                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                      : 'border border-[var(--border)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  Carga Horaria por Docente ({plantaData.docentesCarga.length})
+                </button>
+              </div>
+              <input
+                type="text"
+                value={plantaFilter}
+                onChange={(e) => setPlantaFilter(e.target.value)}
+                placeholder="Filtrar por carrera, materia, docente, sede, SAE o MEC..."
+                className="w-72 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs outline-none focus:border-[#0D9488]"
+              />
+            </div>
+
+            {plantaSub === 'catedras' ? (
+              <div className="max-h-[480px] overflow-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="sticky top-0 bg-[var(--bg-subtle)] uppercase text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-2.5 py-2">Carrera / Sede</th>
+                      <th className="px-2.5 py-2">Cód. / Materia</th>
+                      <th className="px-2 py-2 text-center">HC</th>
+                      <th className="px-2.5 py-2">Titular (Sec. MEC)</th>
+                      <th className="px-2.5 py-2">Suplente (Sec. MEC)</th>
+                      <th className="px-2 py-2">Puesto SAE</th>
+                      <th className="px-2 py-2">Estado / MEC / SAE</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plantaData.planta
+                      .filter((p) => {
+                        const q = plantaFilter.trim().toLowerCase();
+                        if (!q) return true;
+                        return [
+                          p.carrera,
+                          p.sede,
+                          p.codigoMinisterial ?? '',
+                          p.codigoMateria ?? '',
+                          p.materiaNombre,
+                          p.titularNombre ?? '',
+                          p.suplenteNombre ?? '',
+                          p.puestoSae ?? '',
+                          p.estadoCobertura ?? '',
+                          p.situacionMec ?? '',
+                          p.situacionSae ?? '',
+                        ]
+                          .join(' ')
+                          .toLowerCase()
+                          .includes(q);
+                      })
+                      .map((p) => (
+                        <tr key={p.catedraId} className="border-b border-[var(--border)]/60">
+                          <td className="px-2.5 py-2">
+                            <div className="font-bold">{p.carrera}</div>
+                            <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {p.codigoMinisterial ? `Cód.${p.codigoMinisterial} · ` : ''}{p.sede} · {p.anio}°
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div className="font-semibold">{p.materiaNombre}</div>
+                            <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                              {p.codigoMateria ?? `UC ${p.materiaNumero}`} · {p.regimen}
+                            </div>
+                          </td>
+                          <td className="px-2 py-2 text-center font-mono font-bold">{p.hcSemanales}</td>
+                          <td className="px-2.5 py-2">
+                            <div>{p.titularNombre ?? <span className="text-[var(--text-muted)]">Vacante</span>}</div>
+                            {p.titularSecuenciaMec && (
+                              <div className="font-mono text-[10px] text-[var(--accent)]">
+                                Sec. MEC: {p.titularSecuenciaMec}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <div>{p.suplenteNombre ?? '—'}</div>
+                            {p.suplenteSecuenciaMec && (
+                              <div className="font-mono text-[10px] text-[var(--accent)]">
+                                Sec. MEC: {p.suplenteSecuenciaMec}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 font-mono">{p.puestoSae ?? '—'}</td>
+                          <td className="px-2 py-2">
+                            <div className="font-semibold">{p.estadoCobertura ?? '—'}</div>
+                            {(p.situacionMec || p.situacionSae) && (
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                MEC: {p.situacionMec ?? '—'} · SAE: {p.situacionSae ?? '—'}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="max-h-[480px] overflow-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-[var(--bg-subtle)] text-[11px] uppercase text-[var(--text-muted)]">
+                    <tr>
+                      <th className="px-3 py-2">Docente</th>
+                      <th className="px-3 py-2">DNI</th>
+                      <th className="px-3 py-2">Situación Revista</th>
+                      <th className="px-2 py-2 text-center">Mat. Tit / Sup</th>
+                      <th className="px-2 py-2 text-center">HC Tit / Sup</th>
+                      <th className="px-2 py-2 text-center">Total HC</th>
+                      <th className="px-3 py-2">Estado Carga Horaria</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plantaData.docentesCarga
+                      .filter((d) => {
+                        const q = plantaFilter.trim().toLowerCase();
+                        if (!q) return true;
+                        return `${d.nombreCompleto} ${d.dni ?? ''} ${d.situacionRevista} ${d.estadoCargaHoraria ?? ''}`
+                          .toLowerCase()
+                          .includes(q);
+                      })
+                      .map((d) => (
+                        <tr key={d.id} className="border-b border-[var(--border)]/60">
+                          <td className="px-3 py-2 font-semibold">{d.nombreCompleto}</td>
+                          <td className="px-3 py-2 font-mono text-[11px]">{d.dni ?? '—'}</td>
+                          <td className="px-3 py-2 text-[11px]">{d.situacionRevista}</td>
+                          <td className="px-2 py-2 text-center font-mono">
+                            {d.matTitular} / {d.matSuplente}
+                          </td>
+                          <td className="px-2 py-2 text-center font-mono">
+                            {d.hcTitular} / {d.hcSuplente}
+                          </td>
+                          <td className="px-2 py-2 text-center font-mono font-bold text-[var(--accent)]">
+                            {d.totalHc}
+                          </td>
+                          <td className="px-3 py-2 text-[11px]">{d.estadoCargaHoraria ?? '—'}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: PADRONES ELECTORALES */}
       {tab === 'padrones' && padrones && (

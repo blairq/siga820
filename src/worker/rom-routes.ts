@@ -32,7 +32,16 @@ export async function ensureRomSchema(db: D1Database): Promise<void> {
     await ensureColumn(db, 'docentes_perfil', 'situacion_revista', "TEXT DEFAULT 'INTERINO'");
     await ensureColumn(db, 'docentes_perfil', 'fecha_ingreso_ies', 'TEXT');
     await ensureColumn(db, 'docentes_perfil', 'antiguedad_nivel_superior', 'INTEGER DEFAULT 0');
+    await ensureColumn(db, 'docentes_perfil', 'estado_carga_horaria', 'TEXT');
     await ensureColumn(db, 'catedra_docentes', 'situacion_revista', "TEXT DEFAULT 'INTERINO'");
+    await ensureColumn(db, 'catedra_docentes', 'secuencia_mec', 'TEXT');
+    await ensureColumn(db, 'planes_estudio', 'codigo_ministerial', 'TEXT');
+    await ensureColumn(db, 'materias', 'codigo_materia', 'TEXT');
+    await ensureColumn(db, 'catedras', 'sede', "TEXT DEFAULT 'Trelew'");
+    await ensureColumn(db, 'catedras', 'puesto_sae', 'TEXT');
+    await ensureColumn(db, 'catedras', 'estado_cobertura', 'TEXT');
+    await ensureColumn(db, 'catedras', 'situacion_mec', 'TEXT');
+    await ensureColumn(db, 'catedras', 'situacion_sae', 'TEXT');
   } catch {
     // ignore
   }
@@ -307,6 +316,94 @@ const libroEsSchema = z.object({
 });
 
 export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>): void {
+  // 0. Planta Funcional Docente Consolidada (MEC / SAE / Secuencias / Carga Horaria)
+  app.get('/api/rom/planta-funcional', requireAuth(), async (c) => {
+    await ensureRomSchema(c.env.DB);
+    const [plantaRes, docHcRes] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT cat.id AS catedra_id, cat.ciclo_lectivo, cat.comision, cat.cuatrimestre,
+                COALESCE(cat.sede, CASE WHEN cat.comision = 'RW' THEN 'Rawson' ELSE 'Trelew' END) AS sede,
+                cat.puesto_sae, cat.estado_cobertura, cat.situacion_mec, cat.situacion_sae,
+                p.codigo AS plan_codigo, p.nombre_corto AS carrera, p.codigo_ministerial,
+                m.numero AS materia_numero, m.anio, m.codigo_materia, m.nombre AS materia_nombre,
+                m.regimen, m.hc_semanales,
+                (SELECT dp.apellido || ', ' || dp.nombre FROM catedra_docentes cd JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id WHERE cd.catedra_id = cat.id AND cd.rol_en_catedra = 'TITULAR' LIMIT 1) AS titular_nombre,
+                (SELECT cd.secuencia_mec FROM catedra_docentes cd WHERE cd.catedra_id = cat.id AND cd.rol_en_catedra = 'TITULAR' LIMIT 1) AS titular_secuencia_mec,
+                (SELECT dp.apellido || ', ' || dp.nombre FROM catedra_docentes cd JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id WHERE cd.catedra_id = cat.id AND cd.rol_en_catedra = 'SUPLENTE' LIMIT 1) AS suplente_nombre,
+                (SELECT cd.secuencia_mec FROM catedra_docentes cd WHERE cd.catedra_id = cat.id AND cd.rol_en_catedra = 'SUPLENTE' LIMIT 1) AS suplente_secuencia_mec
+         FROM catedras cat
+         JOIN planes_estudio p ON p.id = cat.plan_id
+         JOIN materias m ON m.id = cat.materia_id
+         WHERE cat.activa = 1
+         ORDER BY p.nombre_corto ASC, sede ASC, m.anio ASC, m.numero ASC`,
+      ).all<Record<string, unknown>>(),
+      c.env.DB.prepare(
+        `SELECT dp.id, dp.dni, dp.apellido, dp.nombre, dp.email_contacto, dp.telefono,
+                dp.situacion_revista, dp.estado_carga_horaria,
+                COUNT(DISTINCT CASE WHEN cd.rol_en_catedra = 'TITULAR' THEN cd.catedra_id END) AS mat_titular,
+                COUNT(DISTINCT CASE WHEN cd.rol_en_catedra = 'SUPLENTE' THEN cd.catedra_id END) AS mat_suplente,
+                COALESCE(SUM(CASE WHEN cd.rol_en_catedra = 'TITULAR' THEN m.hc_semanales ELSE 0 END), 0) AS hc_titular,
+                COALESCE(SUM(CASE WHEN cd.rol_en_catedra = 'SUPLENTE' THEN m.hc_semanales ELSE 0 END), 0) AS hc_suplente
+         FROM docentes_perfil dp
+         LEFT JOIN catedra_docentes cd ON cd.docente_perfil_id = dp.id
+         LEFT JOIN catedras cat ON cat.id = cd.catedra_id AND cat.activa = 1
+         LEFT JOIN materias m ON m.id = cat.materia_id
+         GROUP BY dp.id
+         ORDER BY dp.apellido ASC, dp.nombre ASC`,
+      ).all<Record<string, unknown>>(),
+    ]);
+
+    const planta = (plantaRes.results ?? []).map((r) => ({
+      catedraId: Number(r.catedra_id),
+      cicloLectivo: Number(r.ciclo_lectivo),
+      comision: String(r.comision),
+      sede: String(r.sede ?? 'Trelew'),
+      planCodigo: String(r.plan_codigo),
+      carrera: String(r.carrera),
+      codigoMinisterial: r.codigo_ministerial ? String(r.codigo_ministerial) : null,
+      anio: Number(r.anio),
+      materiaNumero: Number(r.materia_numero),
+      codigoMateria: r.codigo_materia ? String(r.codigo_materia) : null,
+      materiaNombre: String(r.materia_nombre),
+      regimen: String(r.regimen),
+      hcSemanales: Number(r.hc_semanales ?? 0),
+      titularNombre: r.titular_nombre ? String(r.titular_nombre) : null,
+      titularSecuenciaMec: r.titular_secuencia_mec ? String(r.titular_secuencia_mec) : null,
+      suplenteNombre: r.suplente_nombre ? String(r.suplente_nombre) : null,
+      suplenteSecuenciaMec: r.suplente_secuencia_mec ? String(r.suplente_secuencia_mec) : null,
+      puestoSae: r.puesto_sae ? String(r.puesto_sae) : null,
+      estadoCobertura: r.estado_cobertura ? String(r.estado_cobertura) : null,
+      situacionMec: r.situacion_mec ? String(r.situacion_mec) : null,
+      situacionSae: r.situacion_sae ? String(r.situacion_sae) : null,
+    }));
+
+    const docentesCarga = (docHcRes.results ?? []).map((d) => ({
+      id: Number(d.id),
+      dni: d.dni ? String(d.dni) : null,
+      nombreCompleto: `${d.apellido}, ${d.nombre}`,
+      email: d.email_contacto ? String(d.email_contacto) : null,
+      situacionRevista: String(d.situacion_revista ?? 'INTERINO'),
+      estadoCargaHoraria: d.estado_carga_horaria ? String(d.estado_carga_horaria) : null,
+      matTitular: Number(d.mat_titular ?? 0),
+      matSuplente: Number(d.mat_suplente ?? 0),
+      hcTitular: Number(d.hc_titular ?? 0),
+      hcSuplente: Number(d.hc_suplente ?? 0),
+      totalHc: Number(d.hc_titular ?? 0) + Number(d.hc_suplente ?? 0),
+    }));
+
+    return c.json({
+      resumen: {
+        totalCatedras: planta.length,
+        cubiertas: planta.filter((p) => p.titularNombre || p.suplenteNombre).length,
+        vacantes: planta.filter((p) => !p.titularNombre && !p.suplenteNombre).length,
+        conPuestoSae: planta.filter((p) => Boolean(p.puestoSae)).length,
+        totalDocentes: docentesCarga.length,
+      },
+      planta,
+      docentesCarga,
+    });
+  });
+
   // 1. Padrones Electorales Oficiales (ROM Anexo Régimen Electoral Art. 9 + Arts. 38 y 40)
   app.get('/api/rom/padrones', requireAuth(), async (c) => {
     await ensureRomSchema(c.env.DB);
