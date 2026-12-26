@@ -49,6 +49,14 @@ export type PermisoCodigo =
   | 'doc_institucional:gestionar'
   | 'calendario_academico:gestionar'
   | 'organigrama:editar'
+  | 'rom:planta_ver'
+  | 'rom:padrones_ver'
+  | 'rom:consejo_ver'
+  | 'rom:evaluaciones_ver'
+  | 'rom:concursos_ver'
+  | 'rom:convenios_ver'
+  | 'rom:libro_ver'
+  | 'rom:gestionar'
   | 'asistente:usar'
   | 'asistente:subir_imagenes'
   | 'asistente:exportar_archivos'
@@ -398,6 +406,70 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     esMutacion: true,
   },
   {
+    codigo: 'rom:planta_ver',
+    nombre: 'ROM: Ver Planta Funcional (MEC/SAE)',
+    descripcion: 'Consultar planta docente consolidada, secuencias MEC, puestos SAE y carga horaria por docente.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:padrones_ver',
+    nombre: 'ROM: Ver Padrones Electorales',
+    descripcion: 'Consultar y exportar los 4 padrones electorales oficiales ponderados (Art. 9 Electoral).',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:consejo_ver',
+    nombre: 'ROM: Ver Consejo Institucional',
+    descripcion: 'Consultar miembros, sesiones públicas y actas del Consejo Institucional (Arts. 27–34).',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:evaluaciones_ver',
+    nombre: 'ROM: Ver Evaluaciones Docentes (Art. 75)',
+    descripcion: 'Consultar fichas de evaluación bianual docente (los docentes solo ven las propias).',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:concursos_ver',
+    nombre: 'ROM: Ver Concursos y Órdenes de Mérito',
+    descripcion: 'Consultar convocatorias a concursos docentes, jurados y órdenes de mérito vigentes.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:convenios_ver',
+    nombre: 'ROM: Ver Convenios de Prácticas (Arts. 89–92)',
+    descripcion: 'Consultar acuerdos y convenios vigentes de Prácticas Profesionalizantes y extensión.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:libro_ver',
+    nombre: 'ROM: Ver Libro de Entradas y Salidas',
+    descripcion: 'Consultar el registro documental de Secretaría Administrativa (Art. 38).',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
+  {
+    codigo: 'rom:gestionar',
+    nombre: 'ROM: Administrar módulos institucionales',
+    descripcion: 'Alta, modificación y baja en Consejo Institucional, Evaluaciones Art. 75, Concursos, Convenios y Libro E/S.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: true,
+  },
+  {
     codigo: 'asistente:usar',
     nombre: 'Usar Asistente Gemini (Chat + MCP)',
     descripcion: 'Acceder al chat del Asistente Gemini y guardar historial de conversaciones con los permisos propios.',
@@ -471,6 +543,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'cursadas:inscribir',
     'finales:inscribir',
     'documentos:subir',
+    'rom:consejo_ver',
+    'rom:concursos_ver',
     'asistente:usar',
   ],
   DOCENTE: [
@@ -480,6 +554,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'calificaciones:cargar',
     'catedra_docs:gestionar',
     'actas_final:cargar',
+    'rom:padrones_ver',
+    'rom:consejo_ver',
+    'rom:evaluaciones_ver',
+    'rom:concursos_ver',
+    'rom:convenios_ver',
     'asistente:usar',
     'asistente:subir_imagenes',
     'asistente:exportar_archivos',
@@ -511,6 +590,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'doc_institucional:gestionar',
     'calendario_academico:gestionar',
     'organigrama:editar',
+    'rom:planta_ver',
+    'rom:padrones_ver',
+    'rom:consejo_ver',
+    'rom:evaluaciones_ver',
+    'rom:concursos_ver',
+    'rom:convenios_ver',
+    'rom:libro_ver',
+    'rom:gestionar',
     'asistente:usar',
     'asistente:subir_imagenes',
     'asistente:exportar_archivos',
@@ -525,6 +612,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'documentos:ver_todos',
     'estadisticas:ver',
     'auditoria:ver',
+    'rom:planta_ver',
+    'rom:padrones_ver',
+    'rom:consejo_ver',
+    'rom:evaluaciones_ver',
+    'rom:concursos_ver',
+    'rom:convenios_ver',
+    'rom:libro_ver',
     'asistente:usar',
     'asistente:exportar_archivos',
   ],

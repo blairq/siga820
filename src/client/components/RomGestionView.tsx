@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -15,17 +15,43 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { apiFetch, formatDateAR } from '../lib/api';
+import { apiFetch, AuthUser, formatDateAR, hasPermission } from '../lib/api';
 
 type RomTab = 'planta' | 'padrones' | 'consejo' | 'evaluaciones' | 'concursos' | 'convenios' | 'libro';
 
+const ALL_ROM_TABS: ReadonlyArray<{
+  id: RomTab;
+  label: string;
+  permiso: string;
+  icon: typeof ClipboardCheck;
+}> = [
+  { id: 'planta', label: 'Planta Funcional (MEC/SAE)', permiso: 'rom:planta_ver', icon: ClipboardCheck },
+  { id: 'padrones', label: 'Padrones Electorales', permiso: 'rom:padrones_ver', icon: Users },
+  { id: 'consejo', label: 'Consejo Institucional', permiso: 'rom:consejo_ver', icon: Scale },
+  { id: 'evaluaciones', label: 'Evaluación Docente (Art. 75)', permiso: 'rom:evaluaciones_ver', icon: Award },
+  { id: 'concursos', label: 'Concursos y Órdenes de Mérito', permiso: 'rom:concursos_ver', icon: Gavel },
+  { id: 'convenios', label: 'Convenios PP (Arts. 89–92)', permiso: 'rom:convenios_ver', icon: Building2 },
+  { id: 'libro', label: 'Libro Entradas/Salidas', permiso: 'rom:libro_ver', icon: BookMarked },
+];
+
 interface Props {
+  user: AuthUser;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export function RomGestionView({ notify }: Props) {
-  const [tab, setTab] = useState<RomTab>('planta');
+export function RomGestionView({ user, notify }: Props) {
+  const allowedTabs = useMemo(
+    () => ALL_ROM_TABS.filter((t) => hasPermission(user, t.permiso)),
+    [user],
+  );
+  const [tab, setTab] = useState<RomTab>(() => allowedTabs[0]?.id ?? 'consejo');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (allowedTabs.length > 0 && !allowedTabs.some((t) => t.id === tab)) {
+      setTab(allowedTabs[0]!.id);
+    }
+  }, [allowedTabs, tab]);
 
   // Planta Funcional (MEC / SAE)
   const [plantaData, setPlantaData] = useState<{
@@ -291,8 +317,10 @@ export function RomGestionView({ notify }: Props) {
   );
 
   useEffect(() => {
-    void loadTab(tab);
-  }, [tab, loadTab]);
+    if (allowedTabs.some((t) => t.id === tab)) {
+      void loadTab(tab);
+    }
+  }, [tab, loadTab, allowedTabs]);
 
   const exportPadronCsv = () => {
     if (!padrones) return;
@@ -362,17 +390,7 @@ export function RomGestionView({ notify }: Props) {
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
-          {(
-            [
-              { id: 'planta', label: 'Planta Funcional (MEC/SAE)', icon: ClipboardCheck },
-              { id: 'padrones', label: 'Padrones Electorales', icon: Users },
-              { id: 'consejo', label: 'Consejo Institucional', icon: Scale },
-              { id: 'evaluaciones', label: 'Evaluación Docente (Art. 75)', icon: Award },
-              { id: 'concursos', label: 'Concursos y Órdenes de Mérito', icon: Gavel },
-              { id: 'convenios', label: 'Convenios PP (Arts. 89–92)', icon: Building2 },
-              { id: 'libro', label: 'Libro Entradas/Salidas', icon: BookMarked },
-            ] as const
-          ).map((item) => {
+          {allowedTabs.map((item) => {
             const Icon = item.icon;
             return (
               <button

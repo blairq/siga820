@@ -153,7 +153,17 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     add({ id: 'asistente', label: 'Asistente AI', icon: Sparkles, group: 'institucional' });
   }
   add({ id: 'organigrama', label: 'Organigrama', icon: Network, group: 'institucional' });
-  add({ id: 'rom', label: 'Gestión ROM', icon: Scale, group: 'institucional' });
+  if (
+    hasPermission(user, 'rom:planta_ver') ||
+    hasPermission(user, 'rom:padrones_ver') ||
+    hasPermission(user, 'rom:consejo_ver') ||
+    hasPermission(user, 'rom:evaluaciones_ver') ||
+    hasPermission(user, 'rom:concursos_ver') ||
+    hasPermission(user, 'rom:convenios_ver') ||
+    hasPermission(user, 'rom:libro_ver')
+  ) {
+    add({ id: 'rom', label: 'Gestión ROM', icon: Scale, group: 'institucional' });
+  }
   add({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2, group: 'institucional' });
   if (isOnlyAuditoria || hasPermission(user, 'doc_academica:gestionar')) {
     add({ id: 'doc_academica', label: 'Doc. Académica', icon: GraduationCap, group: 'institucional' });
@@ -627,7 +637,7 @@ export function App() {
           ) : safeSection === 'organigrama' ? (
             <OrganigramaView notify={notify} />
           ) : safeSection === 'rom' ? (
-            <RomGestionView notify={notify} />
+            <RomGestionView user={user} notify={notify} />
           ) : isSharedGestionSection ? (
             <PortalGestionView
               mode={

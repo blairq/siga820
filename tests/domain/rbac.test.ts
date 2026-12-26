@@ -9,9 +9,9 @@ import {
 } from '@/domain/rbac';
 
 describe('RBAC catalog & guardrails', () => {
-  it('defines 35 unique permissions across all 6 categories', () => {
-    expect(RBAC_PERMISOS).toHaveLength(35);
-    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(35);
+  it('defines 43 unique permissions across all 6 categories', () => {
+    expect(RBAC_PERMISOS).toHaveLength(43);
+    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(43);
   });
 
   it('builds a clean default matrix for all 5 roles', () => {

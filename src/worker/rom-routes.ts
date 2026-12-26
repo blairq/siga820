@@ -317,7 +317,7 @@ const libroEsSchema = z.object({
 
 export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars }>): void {
   // 0. Planta Funcional Docente Consolidada (MEC / SAE / Secuencias / Carga Horaria)
-  app.get('/api/rom/planta-funcional', requireAuth(), async (c) => {
+  app.get('/api/rom/planta-funcional', requirePermission('rom:planta_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const [plantaRes, docHcRes] = await Promise.all([
       c.env.DB.prepare(
@@ -405,7 +405,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   });
 
   // 1. Padrones Electorales Oficiales (ROM Anexo Régimen Electoral Art. 9 + Arts. 38 y 40)
-  app.get('/api/rom/padrones', requireAuth(), async (c) => {
+  app.get('/api/rom/padrones', requirePermission('rom:padrones_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const currentYear = new Date().getUTCFullYear();
 
@@ -553,13 +553,12 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   });
 
   // 2. Consejo Institucional (ROM Arts. 27-34)
-  app.get('/api/rom/consejo', requireAuth(), async (c) => {
+  app.get('/api/rom/consejo', requirePermission('rom:consejo_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const user = c.get('user')!;
     const { roles, permisos } = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const canManage =
-      !(roles.length === 1 && roles[0] === 'AUDITORIA') &&
-      (permisos.has('organigrama:editar') || permisos.has('doc_institucional:gestionar'));
+      !(roles.length === 1 && roles[0] === 'AUDITORIA') && permisos.has('rom:gestionar');
 
     const [miembrosRes, sesionesRes] = await Promise.all([
       c.env.DB.prepare(
@@ -645,7 +644,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/consejo/miembros',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const parsed = miembroConsejoSchema.safeParse(await c.req.json().catch(() => null));
@@ -682,7 +681,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/consejo/miembros/:id',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const id = Number(c.req.param('id'));
@@ -695,7 +694,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/consejo/sesiones',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const user = c.get('user')!;
@@ -734,7 +733,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/consejo/sesiones/:id',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const id = Number(c.req.param('id'));
@@ -744,13 +743,12 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   );
 
   // 3. Evaluación Docente Bianual (ROM Art. 75: 40/25/15/20%)
-  app.get('/api/rom/evaluaciones', requireAuth(), async (c) => {
+  app.get('/api/rom/evaluaciones', requirePermission('rom:evaluaciones_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const user = c.get('user')!;
     const { roles, permisos } = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const canManage =
-      !(roles.length === 1 && roles[0] === 'AUDITORIA') &&
-      (permisos.has('organigrama:editar') || permisos.has('doc_institucional:gestionar'));
+      !(roles.length === 1 && roles[0] === 'AUDITORIA') && permisos.has('rom:gestionar');
 
     // Si es solo DOCENTE, solo ve sus propias evaluaciones (derecho Art. 75)
     const isOnlyDocente = !canManage && roles.includes('DOCENTE') && !roles.includes('AUDITORIA');
@@ -818,7 +816,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/evaluaciones',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const user = c.get('user')!;
@@ -872,7 +870,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/evaluaciones/:id',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       await c.env.DB.prepare(`DELETE FROM evaluaciones_docentes WHERE id = ?`)
@@ -883,13 +881,12 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   );
 
   // 4. Concursos Docentes y Órdenes de Mérito (ROM Anexo Concursos)
-  app.get('/api/rom/concursos', requireAuth(), async (c) => {
+  app.get('/api/rom/concursos', requirePermission('rom:concursos_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const user = c.get('user')!;
     const { roles, permisos } = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const canManage =
-      !(roles.length === 1 && roles[0] === 'AUDITORIA') &&
-      (permisos.has('organigrama:editar') || permisos.has('doc_institucional:gestionar'));
+      !(roles.length === 1 && roles[0] === 'AUDITORIA') && permisos.has('rom:gestionar');
 
     const res = await c.env.DB.prepare(
       `SELECT cd.*, p.nombre_corto AS plan_nombre, m.nombre AS materia_nombre
@@ -924,7 +921,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/concursos',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const user = c.get('user')!;
@@ -970,7 +967,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/concursos/:id',
-    requirePermission('organigrama:editar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       await c.env.DB.prepare(`DELETE FROM concursos_docentes WHERE id = ?`)
@@ -981,13 +978,12 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   );
 
   // 5. Convenios Institucionales (ROM Arts. 89-92)
-  app.get('/api/rom/convenios', requireAuth(), async (c) => {
+  app.get('/api/rom/convenios', requirePermission('rom:convenios_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const user = c.get('user')!;
     const { roles, permisos } = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const canManage =
-      !(roles.length === 1 && roles[0] === 'AUDITORIA') &&
-      (permisos.has('organigrama:editar') || permisos.has('doc_institucional:gestionar'));
+      !(roles.length === 1 && roles[0] === 'AUDITORIA') && permisos.has('rom:gestionar');
 
     const res = await c.env.DB.prepare(
       `SELECT ci.*, p.nombre_corto AS plan_nombre
@@ -1016,7 +1012,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/convenios',
-    requirePermission('doc_institucional:gestionar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const user = c.get('user')!;
@@ -1049,7 +1045,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/convenios/:id',
-    requirePermission('doc_institucional:gestionar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       await c.env.DB.prepare(`DELETE FROM convenios_institucionales WHERE id = ?`)
@@ -1060,13 +1056,12 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
   );
 
   // 6. Libro de Entradas y Salidas (ROM Art. 38)
-  app.get('/api/rom/libro-entradas', requireAuth(), async (c) => {
+  app.get('/api/rom/libro-entradas', requirePermission('rom:libro_ver'), async (c) => {
     await ensureRomSchema(c.env.DB);
     const user = c.get('user')!;
     const { roles, permisos } = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const canManage =
-      !(roles.length === 1 && roles[0] === 'AUDITORIA') &&
-      (permisos.has('doc_institucional:gestionar') || permisos.has('organigrama:editar'));
+      !(roles.length === 1 && roles[0] === 'AUDITORIA') && permisos.has('rom:gestionar');
 
     const res = await c.env.DB.prepare(
       `SELECT * FROM libro_entradas_salidas ORDER BY fecha DESC, id DESC LIMIT 300`,
@@ -1090,7 +1085,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.post(
     '/api/rom/libro-entradas',
-    requirePermission('doc_institucional:gestionar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       const user = c.get('user')!;
@@ -1122,7 +1117,7 @@ export function registerRomRoutes(app: Hono<{ Bindings: Env; Variables: AppVars 
 
   app.delete(
     '/api/rom/libro-entradas/:id',
-    requirePermission('doc_institucional:gestionar'),
+    requirePermission('rom:gestionar'),
     async (c) => {
       await ensureRomSchema(c.env.DB);
       await c.env.DB.prepare(`DELETE FROM libro_entradas_salidas WHERE id = ?`)
