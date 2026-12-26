@@ -541,6 +541,35 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_list_aulas',
+    description: 'Lista todas las aulas, edificios, pisos, tipo, capacidad y bloques 3D registrados.',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        edificio: { type: 'string', description: 'Filtrar por nombre de edificio (opcional)' },
+      },
+    },
+  },
+  {
+    name: 'siga_mi_trayectoria',
+    description: 'Consulta las carreras, materias aprobadas/regulares y calificaciones del estudiante autenticado.',
+    requiredScope: 'read:catalog',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_mi_calendario',
+    description: 'Consulta los horarios de cursada semanales y próximos eventos académicos del estudiante autenticado.',
+    requiredScope: 'read:catalog',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_mis_catedras',
+    description: 'Lista las cátedras asignadas al docente autenticado con sus horarios y cantidad de alumnos.',
+    requiredScope: 'read:catalog',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'siga_list_auditoria',
     description: 'Consulta los últimos registros de la bitácora inmutable de auditoría.',
     requiredScope: 'read:auditoria',
@@ -943,18 +972,237 @@ export function registerMcpRoutes(
         });
       }
 
-      const okTool = (data: unknown) =>
-        c.json({
+      const res = await runMcpToolHandler(c, tokenRow, toolName, args);
+      if (!res.ok) {
+        return c.json({
           jsonrpc: '2.0',
           id,
-          result: {
-            content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
-          },
+          error: { code: res.code, message: res.message },
         });
+      }
+      return c.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          content: [{ type: 'text', text: JSON.stringify(res.data, null, 2) }],
+        },
+      });
+    }
 
-      try {
-        switch (toolName) {
-          case 'siga_health': {
+    return c.json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Método MCP no soportado: ${rpc.method}` },
+    });
+  });
+}
+
+// Mapeo estricto de cada herramienta MCP a sus permisos RBAC efectivos del usuario
+const MCP_TOOL_RBAC: Record<
+  string,
+  { anyOf?: PermisoCodigo[]; adminOnly?: boolean; hideInChat?: boolean }
+> = {
+  siga_health: { anyOf: ['planes:ver'] },
+  siga_list_planes: { anyOf: ['planes:ver'] },
+  siga_get_plan: { anyOf: ['planes:ver'] },
+  siga_list_aulas: { anyOf: ['planes:ver'] },
+  siga_get_organigrama: { anyOf: ['planes:ver'] },
+  siga_list_mesas: { anyOf: ['planes:ver'] },
+  siga_mi_trayectoria: { anyOf: ['trayectoria:ver_propia'] },
+  siga_mi_calendario: { anyOf: ['trayectoria:ver_propia'] },
+  siga_mis_catedras: { anyOf: ['catedras:ver'] },
+  siga_create_plan: { anyOf: ['catedras:administrar', 'sistema:seed_y_backup'] },
+  siga_create_materia: { anyOf: ['catedras:administrar', 'sistema:seed_y_backup'] },
+  siga_create_evento_calendario: { anyOf: ['calendario_academico:gestionar'] },
+  siga_create_documento_portal: { anyOf: ['doc_institucional:gestionar', 'doc_academica:gestionar'] },
+  siga_list_estudiantes: {
+    anyOf: ['estudiantes:gestionar', 'bedelia:inscribir_carrera', 'trayectoria:ver_todos'],
+  },
+  siga_create_estudiante: { anyOf: ['estudiantes:gestionar', 'bedelia:inscribir_carrera'] },
+  siga_inscribir_estudiante_carrera: { anyOf: ['bedelia:inscribir_carrera', 'estudiantes:gestionar'] },
+  siga_list_usuarios: { anyOf: ['usuarios:gestionar'] },
+  siga_create_usuario: { anyOf: ['usuarios:gestionar'] },
+  siga_set_usuario_accesos: { anyOf: ['usuarios:gestionar', 'rbac:gestionar'] },
+  siga_set_rbac_rol_permiso: { anyOf: ['rbac:gestionar'] },
+  siga_list_catedras: { anyOf: ['catedras:ver', 'catedras:administrar'] },
+  siga_create_catedra: { anyOf: ['catedras:administrar'] },
+  siga_create_mesa: { anyOf: ['mesas:gestionar'] },
+  siga_asignar_coordinador: { anyOf: ['mesas:gestionar', 'usuarios:gestionar'] },
+  siga_upsert_organigrama_cargo: { anyOf: ['organigrama:editar'] },
+  siga_delete_organigrama_cargo: { anyOf: ['organigrama:editar'] },
+  siga_create_ventana: { anyOf: ['ventanas:gestionar'] },
+  siga_cargar_calificacion: { anyOf: ['calificaciones:cargar'] },
+  siga_list_auditoria: { anyOf: ['auditoria:ver'] },
+  siga_setup_status: { adminOnly: true },
+  siga_setup_detect_drives: { adminOnly: true },
+  siga_setup_configure_fuse: { adminOnly: true },
+  siga_setup_google_oauth: { adminOnly: true },
+  siga_setup_initialize: { adminOnly: true },
+  siga_setup_cleanup_tmp: { adminOnly: true },
+  siga_setup_logs: { adminOnly: true },
+  siga_revoke_self_token: { hideInChat: true },
+  siga_delete_mcp_token: { adminOnly: true, hideInChat: true },
+};
+
+export function isMcpToolAllowedForUser(
+  tool: McpToolDef,
+  roles: RolUsuario[],
+  perms: Set<PermisoCodigo>,
+  forChat = true,
+): boolean {
+  const rule = MCP_TOOL_RBAC[tool.name];
+  if (forChat && rule?.hideInChat) return false;
+  const isOnlyAuditoria = roles.length === 1 && roles[0] === 'AUDITORIA';
+  if (isOnlyAuditoria && tool.writeTool) return false;
+  if (rule?.adminOnly) return roles.includes('ADMIN');
+  if (rule?.anyOf && rule.anyOf.length > 0) {
+    return rule.anyOf.some((p) => perms.has(p));
+  }
+  return false;
+}
+
+export function listAllowedMcpToolsForUser(
+  roles: RolUsuario[],
+  perms: Set<PermisoCodigo>,
+): McpToolDef[] {
+  return MCP_TOOLS.filter((t) => isMcpToolAllowedForUser(t, roles, perms, true));
+}
+
+export function searchMcpToolsForUser(
+  roles: RolUsuario[],
+  perms: Set<PermisoCodigo>,
+  query: string,
+): Array<{ name: string; description: string; writeTool: boolean; inputSchema: Record<string, unknown> }> {
+  const allowed = listAllowedMcpToolsForUser(roles, perms);
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const tokens = norm(query).split(/\s+/).filter(Boolean);
+  const matched =
+    tokens.length === 0
+      ? allowed
+      : allowed.filter((t) => {
+          const hay = norm(`${t.name} ${t.description}`);
+          return tokens.some((tok) => hay.includes(tok));
+        });
+  return (matched.length > 0 ? matched : allowed).slice(0, 12).map((t) => ({
+    name: t.name,
+    description: t.description,
+    writeTool: Boolean(t.writeTool),
+    inputSchema: t.inputSchema,
+  }));
+}
+
+async function runMcpToolHandler(
+  c: AppContext,
+  tokenRow: DbMcpTokenRow,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: true; data: unknown } | { ok: false; code: number; message: string }> {
+  const okTool = (data: unknown) => ({ ok: true as const, data });
+  try {
+    switch (toolName) {
+      case 'siga_list_aulas': {
+        const ed = args.edificio ? String(args.edificio).trim() : null;
+        const { results } = ed
+          ? await c.env.DB.prepare(
+              `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, activa, es_dummy, calle_acceso
+               FROM aulas WHERE LOWER(edificio) LIKE LOWER(?) ORDER BY edificio ASC, grid_y ASC, nombre ASC`,
+            )
+              .bind(`%${ed}%`)
+              .all()
+          : await c.env.DB.prepare(
+              `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, activa, es_dummy, calle_acceso
+               FROM aulas ORDER BY edificio ASC, grid_y ASC, nombre ASC`,
+            ).all();
+        return okTool({ aulas: results ?? [] });
+      }
+
+      case 'siga_mi_trayectoria': {
+        if (!tokenRow.creado_por) return okTool({ error: 'Usuario sin legajo estudiantil.' });
+        const est = await c.env.DB.prepare(
+          `SELECT id, dni, apellido, nombre FROM estudiantes WHERE usuario_id = ? LIMIT 1`,
+        )
+          .bind(tokenRow.creado_por)
+          .first<{ id: number; dni: string; apellido: string; nombre: string }>();
+        if (!est) return okTool({ error: 'No tenés un legajo de estudiante vinculado.' });
+        const [carreras, cals] = await Promise.all([
+          c.env.DB.prepare(
+            `SELECT p.codigo, p.nombre_corto, ic.cohorte, ic.estado
+             FROM inscripciones_carrera ic JOIN planes_estudio p ON p.id = ic.plan_id
+             WHERE ic.estudiante_id = ?`,
+          )
+            .bind(est.id)
+            .all(),
+          c.env.DB.prepare(
+            `SELECT p.codigo AS plan_codigo, m.numero, m.nombre AS materia, c.instancia, c.condicion, c.nota, c.fecha
+             FROM calificaciones c
+             JOIN planes_estudio p ON p.id = c.plan_id
+             JOIN materias m ON m.id = c.materia_id
+             WHERE c.estudiante_id = ?
+             ORDER BY c.fecha DESC, c.id DESC LIMIT 60`,
+          )
+            .bind(est.id)
+            .all(),
+        ]);
+        return okTool({
+          estudiante: est,
+          carreras: carreras.results ?? [],
+          calificaciones: cals.results ?? [],
+        });
+      }
+
+      case 'siga_mi_calendario': {
+        if (!tokenRow.creado_por) return okTool({ error: 'Usuario sin legajo estudiantil.' });
+        const est = await c.env.DB.prepare(`SELECT id FROM estudiantes WHERE usuario_id = ? LIMIT 1`)
+          .bind(tokenRow.creado_por)
+          .first<{ id: number }>();
+        if (!est) return okTool({ error: 'No tenés un legajo de estudiante vinculado.' });
+        const [horarios, eventos] = await Promise.all([
+          c.env.DB.prepare(
+            `SELECT ch.dia_semana, ch.hora_inicio, ch.hora_fin, COALESCE(ch.aula, cat.aula) AS aula,
+                    m.nombre AS materia, p.nombre_corto AS carrera
+             FROM inscripciones_cursada ic
+             JOIN catedras cat ON cat.id = ic.catedra_id
+             JOIN materias m ON m.id = cat.materia_id
+             JOIN planes_estudio p ON p.id = cat.plan_id
+             LEFT JOIN catedra_horarios ch ON ch.catedra_id = cat.id
+             WHERE ic.estudiante_id = ? AND ic.estado = 'INSCRIPTO'
+             ORDER BY ch.dia_semana ASC, ch.hora_inicio ASC`,
+          )
+            .bind(est.id)
+            .all(),
+          c.env.DB.prepare(
+            `SELECT titulo, tipo, fecha_inicio, fecha_fin FROM calendario_academico
+             WHERE visible = 1 AND fecha_fin >= date('now') ORDER BY fecha_inicio ASC LIMIT 15`,
+          ).all(),
+        ]);
+        return okTool({ horarios: horarios.results ?? [], proximosEventos: eventos.results ?? [] });
+      }
+
+      case 'siga_mis_catedras': {
+        if (!tokenRow.creado_por) return okTool({ catedras: [] });
+        const { results } = await c.env.DB.prepare(
+          `SELECT cat.id, p.codigo AS plan_codigo, p.nombre_corto AS carrera, m.numero, m.nombre AS materia,
+                  cat.ciclo_lectivo, cat.comision, cat.horario, cat.aula,
+                  (SELECT COUNT(*) FROM inscripciones_cursada ic WHERE ic.catedra_id = cat.id AND ic.estado = 'INSCRIPTO') AS alumnos
+           FROM catedra_docentes cd
+           JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id
+           JOIN catedras cat ON cat.id = cd.catedra_id
+           JOIN planes_estudio p ON p.id = cat.plan_id
+           JOIN materias m ON m.id = cat.materia_id
+           WHERE dp.usuario_id = ? AND cat.activa = 1
+           ORDER BY cat.ciclo_lectivo DESC, m.numero ASC`,
+        )
+          .bind(tokenRow.creado_por)
+          .all();
+        return okTool({ catedras: results ?? [] });
+      }
+
+      case 'siga_health': {
             const [planes, materias, estudiantes, catedras] = await Promise.all([
               c.env.DB.prepare(`SELECT COUNT(*) AS c FROM planes_estudio`).first<{ c: number }>(),
               c.env.DB.prepare(`SELECT COUNT(*) AS c FROM materias`).first<{ c: number }>(),
@@ -1790,11 +2038,11 @@ export function registerMcpRoutes(
 
           case 'siga_delete_mcp_token': {
             if (tokenRow.rol !== 'ADMIN') {
-              return c.json({
-                jsonrpc: '2.0',
-                id,
-                error: { code: -32003, message: 'Solo un token con rol ADMIN puede borrar otros tokens.' },
-              });
+              return {
+                ok: false,
+                code: -32003,
+                message: 'Solo un token con rol ADMIN puede borrar otros tokens.',
+              };
             }
             const targetId = Number(args.id);
             await c.env.DB.prepare(`DELETE FROM mcp_tokens WHERE id = ?`).bind(targetId).run();
@@ -1809,28 +2057,53 @@ export function registerMcpRoutes(
           }
 
           default:
-            return c.json({
-              jsonrpc: '2.0',
-              id,
-              error: { code: -32601, message: 'Tool no implementada.' },
-            });
+            return { ok: false, code: -32601, message: 'Tool no implementada.' };
         }
-      } catch (err) {
-        return c.json({
-          jsonrpc: '2.0',
-          id,
-          error: {
-            code: -32000,
-            message: err instanceof Error ? err.message : 'Error ejecutando tool MCP.',
-          },
-        });
-      }
-    }
+  } catch (err) {
+    return {
+      ok: false,
+      code: -32000,
+      message: err instanceof Error ? err.message : 'Error ejecutando tool MCP.',
+    };
+  }
+}
 
-    return c.json({
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Método MCP no soportado: ${rpc.method}` },
-    });
-  });
+export async function executeMcpToolForUser(
+  c: AppContext,
+  user: { userId: number; email: string; rol: RolUsuario },
+  roles: RolUsuario[],
+  perms: Set<PermisoCodigo>,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const toolDef = MCP_TOOLS.find((t) => t.name === toolName);
+  if (!toolDef) {
+    return { ok: false, error: `Acción MCP desconocida: ${toolName}` };
+  }
+  if (!isMcpToolAllowedForUser(toolDef, roles, perms, true)) {
+    return {
+      ok: false,
+      error: `Permiso denegado: tu cuenta (${user.email}) no tiene habilitada la acción "${toolName}".`,
+    };
+  }
+  const virtualToken: DbMcpTokenRow = {
+    id: -1,
+    nombre: `gemini-chat:${user.email}`,
+    token_prefix: 'gemini_session',
+    token_hash: 'session',
+    rol: roles.includes('ADMIN')
+      ? 'ADMIN'
+      : roles.includes('SECRETARIA')
+        ? 'SECRETARIA'
+        : 'AUDITORIA',
+    scopes_json: '[]',
+    expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+    revoked_at: null,
+    last_used_at: null,
+    creado_por: user.userId,
+    created_at: new Date().toISOString(),
+  };
+  const res = await runMcpToolHandler(c, virtualToken, toolName, args);
+  if (!res.ok) return { ok: false, error: res.message };
+  return { ok: true, data: res.data };
 }

@@ -53,6 +53,7 @@ import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
 import { OrganigramaView } from './components/OrganigramaView';
 import { GlobalNavSearch } from './components/GlobalNavSearch';
+import { GeminiChatWidget } from './components/GeminiChatWidget';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
@@ -740,6 +741,7 @@ export function App() {
         </div>
       )}
 
+      <GeminiChatWidget user={user} currentRoute={hashRoute.path} />
       <ToastStack toasts={toasts} />
     </div>
   );

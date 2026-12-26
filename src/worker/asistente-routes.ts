@@ -12,10 +12,52 @@
 
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { requireAnyPermission, requireAuth, requireRoles } from './auth';
+import {
+  getEffectivePermissionsForUser,
+  requireAnyPermission,
+  requireAuth,
+  requireRoles,
+} from './auth';
 import type { AppVars, Env } from './env';
+import {
+  executeMcpToolForUser,
+  listAllowedMcpToolsForUser,
+  searchMcpToolsForUser,
+} from './mcp-routes';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export const AVAILABLE_GEMINI_MODELS = [
+  {
+    id: 'gemini-2.5-flash',
+    nombre: 'Gemini 2.5 Flash',
+    descripcion: 'Mejor equilibrio velocidad, razonamiento y uso de herramientas MCP (Recomendado).',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    nombre: 'Gemini 2.5 Flash-Lite',
+    descripcion: 'Ultra rápido y económico; ideal para consultas frecuentes y mayor cupo diario.',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    nombre: 'Gemini 2.5 Pro',
+    descripcion: 'Máxima capacidad de razonamiento para consultas complejas y análisis normativos.',
+  },
+] as const;
+
+const chatRequestSchema = z.object({
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'model']),
+        text: z.string().trim().min(1).max(8000),
+      }),
+    )
+    .min(1)
+    .max(24),
+  model: z.string().trim().max(80).optional(),
+  currentRoute: z.string().trim().max(120).optional(),
+});
 
 const parsePlanillaSchema = z.object({
   mode: z.enum(['map', 'extract']).default('map'),
@@ -216,13 +258,243 @@ async function callGeminiJson(
 export function registerAsistenteRoutes(
   app: Hono<{ Bindings: Env; Variables: AppVars }>,
 ): void {
-  app.get('/api/asistente/status', requireAuth(), (c) => {
+  app.get('/api/asistente/status', requireAuth(), async (c) => {
+    const user = c.get('user')!;
     const configured = Boolean(c.env.GEMINI_API_KEY?.trim());
+    const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
+    const allowedTools = listAllowedMcpToolsForUser(eff.roles, eff.permisos);
     return c.json({
       configured,
       model: c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+      availableModels: AVAILABLE_GEMINI_MODELS,
       canConfigureInUi: Boolean(c.env.SYSTEM_OPS?.saveGeminiApiKey),
+      userRoles: eff.roles,
+      allowedActionsCount: allowedTools.length,
     });
+  });
+
+  // POST /api/asistente/chat — Asistente conversacional con Tool Search sobre MCP
+  // con los permisos EXACTOS del usuario autenticado (sin inflar el prompt con 38 tools).
+  app.post('/api/asistente/chat', requireAuth(), async (c) => {
+    const apiKey = c.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return c.json(
+        {
+          error:
+            'El asistente Gemini todavía no tiene una GEMINI_API_KEY configurada. Un Administrador puede cargarla gratis desde Setup (#/setup).',
+        },
+        400,
+      );
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = chatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Mensaje de chat inválido.' }, 400);
+    }
+
+    const user = c.get('user')!;
+    const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
+    const allowedCount = listAllowedMcpToolsForUser(eff.roles, eff.permisos).length;
+    const isReadOnly = eff.roles.length === 1 && eff.roles[0] === 'AUDITORIA';
+
+    const requestedModel = parsed.data.model?.trim();
+    const allowedModelIds = new Set<string>(AVAILABLE_GEMINI_MODELS.map((m) => m.id));
+    const model =
+      requestedModel && allowedModelIds.has(requestedModel)
+        ? requestedModel
+        : c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+
+    const systemPrompt = `Sos el Asistente Institucional oficial de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina).
+Usuario actual: ${user.nombre} (${user.email}) · Roles: ${eff.roles.join(', ')}${isReadOnly ? ' (SOLO LECTURA)' : ''}.
+Pantalla actual del usuario: ${parsed.data.currentRoute || 'desconocida'}.
+Acciones MCP habilitadas para este usuario: ${allowedCount}.
+
+Cómo operar con el MCP de SIGA 820:
+- NO tenés todas las herramientas cargadas de antemano. Cuando necesites consultar datos reales o ejecutar una acción en SIGA 820, llamá PRIMERO a "buscar_acciones_mcp" con palabras clave (ej. "aulas", "mesas", "estudiantes", "trayectoria", "planes", "organigrama", "catedras", "usuarios").
+- "buscar_acciones_mcp" SOLO te devolverá acciones para las que este usuario tiene permiso real.
+- Luego llamá a "ejecutar_accion_mcp" con el nombre exacto de la herramienta encontrada y sus argumentos.
+- Antes de ejecutar acciones destructivas (eliminar/revocar), pedí confirmación breve al usuario salvo que ya lo haya pedido explícitamente.
+- Si una acción no aparece en "buscar_acciones_mcp", explicale amablemente que su rol/permisos actuales no incluyen esa operación.
+- Respondé siempre en español rioplatense claro, conciso y práctico.`;
+
+    const metaTools = [
+      {
+        functionDeclarations: [
+          {
+            name: 'buscar_acciones_mcp',
+            description:
+              'Busca acciones/herramientas disponibles en el servidor MCP de SIGA 820 filtradas por los permisos exactos del usuario actual. Usala antes de ejecutar cualquier operación.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                consulta: {
+                  type: 'STRING',
+                  description:
+                    'Palabras clave de lo que buscás hacer (ej. "aulas", "planes", "estudiantes", "mesas", "trayectoria", "organigrama", "catedras", "calificaciones"). Dejá vacío para listar las principales.',
+                },
+              },
+            },
+          },
+          {
+            name: 'ejecutar_accion_mcp',
+            description:
+              'Ejecuta una acción del servidor MCP previamente encontrada con buscar_acciones_mcp, usando exactamente los permisos del usuario actual.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                herramienta: {
+                  type: 'STRING',
+                  description: 'Nombre exacto de la herramienta MCP (ej. "siga_list_aulas")',
+                },
+                argumentosJson: {
+                  type: 'STRING',
+                  description: 'Objeto JSON serializado con los argumentos requeridos por la herramienta (ej. "{}" o "{\\"codigo\\":\\"Logística2023\\"}")',
+                },
+              },
+              required: ['herramienta'],
+            },
+          },
+        ],
+      },
+    ];
+
+    type GeminiPart =
+      | { text: string }
+      | { functionCall: { name: string; args?: Record<string, unknown> } }
+      | { functionResponse: { name: string; response: Record<string, unknown> } };
+    type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
+
+    const contents: GeminiContent[] = parsed.data.messages.map((m) => ({
+      role: m.role,
+      parts: [{ text: m.text }],
+    }));
+
+    const trace: Array<{ tool: string; summary: string; ok: boolean }> = [];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+    try {
+      for (let round = 0; round < 6; round++) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            tools: metaTools,
+            generationConfig: { temperature: 0.25 },
+          }),
+        });
+
+        const json = (await res.json().catch(() => null)) as {
+          candidates?: Array<{ content?: { role?: string; parts?: GeminiPart[] } }>;
+          error?: { message?: string };
+        } | null;
+
+        if (!res.ok) {
+          return c.json(
+            { error: json?.error?.message || `Error HTTP ${res.status} al consultar Gemini.` },
+            502,
+          );
+        }
+
+        const modelParts = json?.candidates?.[0]?.content?.parts ?? [];
+        const functionCalls = modelParts.filter(
+          (p): p is { functionCall: { name: string; args?: Record<string, unknown> } } =>
+            'functionCall' in p && Boolean(p.functionCall),
+        );
+
+        if (functionCalls.length === 0) {
+          const replyText = modelParts
+            .filter((p): p is { text: string } => 'text' in p && typeof p.text === 'string')
+            .map((p) => p.text)
+            .join('\n')
+            .trim();
+          return c.json({
+            ok: true,
+            model,
+            reply: replyText || 'Listo.',
+            trace,
+          });
+        }
+
+        // Registrar la respuesta del modelo con sus functionCalls
+        contents.push({ role: 'model', parts: modelParts });
+
+        // Ejecutar cada meta-herramienta bajo los permisos estrictos del usuario
+        const responseParts: GeminiPart[] = [];
+        for (const fc of functionCalls) {
+          const fnName = fc.functionCall.name;
+          const fnArgs = fc.functionCall.args ?? {};
+
+          if (fnName === 'buscar_acciones_mcp') {
+            const q = String(fnArgs.consulta ?? '');
+            const found = searchMcpToolsForUser(eff.roles, eff.permisos, q);
+            trace.push({
+              tool: 'buscar_acciones_mcp',
+              summary: `"${q || '*'}" → ${found.length} acción(es)`,
+              ok: true,
+            });
+            responseParts.push({
+              functionResponse: {
+                name: fnName,
+                response: { accionesDisponibles: found },
+              },
+            });
+          } else if (fnName === 'ejecutar_accion_mcp') {
+            const targetTool = String(fnArgs.herramienta ?? '').trim();
+            let parsedArgs: Record<string, unknown> = {};
+            if (typeof fnArgs.argumentosJson === 'string' && fnArgs.argumentosJson.trim()) {
+              try {
+                parsedArgs = JSON.parse(fnArgs.argumentosJson) as Record<string, unknown>;
+              } catch {
+                parsedArgs = {};
+              }
+            }
+            const execRes = await executeMcpToolForUser(
+              c,
+              user,
+              eff.roles,
+              eff.permisos,
+              targetTool,
+              parsedArgs,
+            );
+            trace.push({
+              tool: targetTool,
+              summary: execRes.ok ? 'Ejecutada' : execRes.error,
+              ok: execRes.ok,
+            });
+            responseParts.push({
+              functionResponse: {
+                name: fnName,
+                response: execRes.ok ? { resultado: execRes.data } : { error: execRes.error },
+              },
+            });
+          } else {
+            responseParts.push({
+              functionResponse: {
+                name: fnName,
+                response: { error: `Función no soportada: ${fnName}` },
+              },
+            });
+          }
+        }
+
+        contents.push({ role: 'user', parts: responseParts });
+      }
+
+      return c.json({
+        ok: true,
+        model,
+        reply: 'Se alcanzó el límite de pasos del asistente. Probá con una consulta más específica.',
+        trace,
+      });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'Error ejecutando el asistente Gemini.' },
+        502,
+      );
+    }
   });
 
   app.post('/api/admin/setup/gemini-key', requireRoles(['ADMIN']), async (c) => {
