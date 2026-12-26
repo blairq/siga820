@@ -43,6 +43,7 @@ import { registerDocsCalendarRoutes } from './docs-calendar-routes';
 import { registerSetupRoutes } from './setup-routes';
 import { registerAbmRoutes } from './abm-routes';
 import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
+import { registerMcpRoutes } from './mcp-routes';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -4150,6 +4151,11 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   /* Calendario Maestro por Capas, Ficha de Materia y Feed .ICS vivo  */
   /* ---------------------------------------------------------------- */
   registerCalendarAdvancedRoutes(app);
+
+  /* ---------------------------------------------------------------- */
+  /* Servidor MCP Streamable HTTP (/api/mcp) + Tokens efímeros (12h)  */
+  /* ---------------------------------------------------------------- */
+  registerMcpRoutes(app);
 
   return app;
 }

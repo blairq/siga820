@@ -26,6 +26,7 @@ import {
   GraduationCap,
   BookMarked,
   Wrench,
+  Bot,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -44,6 +45,7 @@ import { AuditoriaView } from './views/AuditoriaView';
 import { PortalGestionView } from './components/PortalGestionView';
 import { AdminSetupView } from './components/AdminSetupView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
+import { McpTokensView } from './components/McpTokensView';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
@@ -74,6 +76,7 @@ const NAV_BY_ROLE: Record<RolUsuario, NavItem[]> = {
   ADMIN: [
     { id: 'inicio', label: 'Usuarios', icon: Users },
     { id: 'setup', label: 'Google Drive / Setup', icon: Wrench },
+    { id: 'mcp', label: 'MCP / Antigravity', icon: Bot },
     { id: 'rbac', label: 'Seguridad RBAC', icon: ShieldCheck },
     { id: 'seed', label: 'Carga Seed Data', icon: Database },
     { id: 'planes', label: 'Planes DCI', icon: BookOpen },
@@ -509,6 +512,8 @@ export function App() {
               )}
               {user.rol === 'ADMIN' && activeSection === 'setup' ? (
                 <AdminSetupView notify={notify} />
+              ) : user.rol === 'ADMIN' && activeSection === 'mcp' ? (
+                <McpTokensView notify={notify} />
               ) : (
                 user.rol === 'ADMIN' && (
                   <AdminView activeSection={activeSection} notify={notify} />

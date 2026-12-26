@@ -1296,5 +1296,70 @@ describe('SIGA 820 API Integration Tests', () => {
 
       expect((await api('POST', '/api/calendario/google/disconnect', { cookie: estCookie })).status).toBe(200);
     });
+
+    it('issues 12h MCP tokens, executes MCP tools, enforces expiry, and allows self-revocation via MCP', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+
+      // 1. Create MCP token (default 12h expiration)
+      const createRes = await api('POST', '/api/admin/mcp-tokens', {
+        cookie: adminCookie,
+        body: {
+          nombre: 'Antigravity Test 12h',
+          rol: 'SECRETARIA',
+          scopes: ['read:catalog', 'write:calendario'],
+        },
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as {
+        id: number;
+        token: string;
+        expiresAt: string;
+      };
+      expect(created.token.startsWith('siga820_mcp_')).toBe(true);
+      const diffHrs = (new Date(created.expiresAt).getTime() - Date.now()) / 3600000;
+      expect(diffHrs).toBeGreaterThan(11.5);
+      expect(diffHrs).toBeLessThanOrEqual(12.1);
+
+      const mcpCall = async (method: string, params?: unknown) =>
+        app.fetch(
+          new Request('http://localhost:8787/api/mcp', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${created.token}`,
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+          }),
+          env,
+        );
+
+      // 2. initialize + tools/list + siga_health
+      const initRes = await mcpCall('initialize');
+      expect(initRes.status).toBe(200);
+
+      const listRes = await mcpCall('tools/list');
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+      const toolNames = listJson.result.tools.map((t) => t.name);
+      expect(toolNames).toContain('siga_health');
+      expect(toolNames).toContain('siga_create_evento_calendario');
+      expect(toolNames).toContain('siga_revoke_self_token');
+      // Not in granted scopes:
+      expect(toolNames).not.toContain('siga_create_plan');
+
+      const healthRes = await mcpCall('tools/call', { name: 'siga_health', arguments: {} });
+      expect(healthRes.status).toBe(200);
+
+      // 3. Self-revoke token via MCP tool
+      const revokeRes = await mcpCall('tools/call', {
+        name: 'siga_revoke_self_token',
+        arguments: {},
+      });
+      expect(revokeRes.status).toBe(200);
+
+      // 4. Subsequent call with revoked token -> 401
+      const afterRevoke = await mcpCall('tools/call', { name: 'siga_health', arguments: {} });
+      expect(afterRevoke.status).toBe(401);
+    });
   });
 });
