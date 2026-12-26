@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Building2,
   ChevronDown,
@@ -636,12 +637,13 @@ export function OrganigramaView({ notify }: Props) {
         </div>
       )}
 
-      {/* Modal de Detalle de Cargo (al hacer clic en una tarjeta horizontal) */}
-      {detailCargo && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setDetailCargo(null)}
-        >
+      {/* Modal de Detalle de Cargo (Portal directo a document.body para centrar siempre en el viewport visible) */}
+      {detailCargo &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setDetailCargo(null)}
+          >
           <div
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
@@ -803,12 +805,15 @@ export function OrganigramaView({ notify }: Props) {
               );
             })()}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
 
-      {/* Modal Alta / Edición de Cargo */}
-      {modalOpen && canEdit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+      {/* Modal Alta / Edición de Cargo (Portal directo a document.body) */}
+      {modalOpen &&
+        canEdit &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <form
             onSubmit={handleSave}
             className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
@@ -992,8 +997,9 @@ export function OrganigramaView({ notify }: Props) {
               </button>
             </div>
           </form>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }
