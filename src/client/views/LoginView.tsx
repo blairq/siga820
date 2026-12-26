@@ -115,9 +115,9 @@ export function LoginView({
         {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0F2744]" />}
       </button>
 
-      <div className="grid min-h-screen lg:grid-cols-12">
-        {/* Left: Patagonian Hero Artwork */}
-        <section className="relative flex flex-col justify-between overflow-hidden bg-[#08121E] p-8 text-white lg:col-span-6 xl:col-span-7 lg:p-12">
+      <div className="grid min-h-screen lg:grid-cols-12 lg:items-start">
+        {/* Left: Patagonian Hero Artwork (sticky en viewport en desktop para no estirarse ni descentrarse en modo demo) */}
+        <section className="relative flex flex-col justify-between overflow-hidden bg-[#08121E] p-8 text-white lg:sticky lg:top-0 lg:col-span-6 lg:h-screen lg:p-12 xl:col-span-7">
           <img
             src="/assets/hero-campus-patagonia.jpg"
             alt="Campus tecnológico ISET N° 820 en Patagonia"
@@ -141,10 +141,10 @@ export function LoginView({
             </div>
           </div>
 
-          <div className="relative z-10 my-10 max-w-xl lg:my-0">
+          <div className="relative z-10 my-10 max-w-xl lg:my-auto">
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-medium text-teal-200 backdrop-blur-md">
               <Sparkles className="h-3.5 w-3.5 text-[#F59E0B]" />
-              Sistema Integral de Gestión Académica · Costo $0
+              Sistema Integral de Gestión Académica · ISET N° 820
             </div>
             <h1 className="font-display text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl xl:text-6xl">
               Tu trayectoria técnica,{' '}
@@ -154,14 +154,14 @@ export function LoginView({
             </h1>
             <p className="mt-4 max-w-lg text-sm leading-relaxed text-slate-200/90 sm:text-base">
               Correlatividades verificadas sobre los 5 Diseños Curriculares oficiales del Chubut,
-              escáner documental móvil directo a PDF desde el navegador y acceso seguro en Android.
+              escáner documental móvil directo a PDF desde tu celular y sincronización con Google Calendar.
             </p>
 
             <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {[
-                { icon: ShieldCheck, title: 'SSO Android', sub: 'Selector de cuenta' },
-                { icon: Smartphone, title: 'Escáner PDF 0 KB', sub: 'Cámara → perspectiva' },
-                { icon: Lock, title: 'Append-Only', sub: 'Historial inmutable' },
+                { icon: ShieldCheck, title: 'Acceso Institucional', sub: 'Google Workspace' },
+                { icon: Smartphone, title: 'Escáner PDF Móvil', sub: 'Directo con tu cámara' },
+                { icon: Lock, title: 'Historial Seguro', sub: 'Trazabilidad oficial' },
               ].map((item) => (
                 <div
                   key={item.title}
@@ -176,7 +176,7 @@ export function LoginView({
           </div>
 
           <p className="relative z-10 text-xs text-slate-300/75">
-            ROM Res. ST N° 138/14 · RAM Res. MECH N° 640/14 · Cloudflare Workers + D1
+            ROM Res. ST N° 138/14 · RAM Res. MECH N° 640/14 · Instituto Superior de Educación Tecnológica N° 820
           </p>
         </section>
 
