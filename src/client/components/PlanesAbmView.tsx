@@ -1,14 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
+  ChevronDown,
+  Clock,
   Edit3,
   GitBranch,
+  Layers,
   Plus,
   RefreshCw,
   Save,
+  Search,
+  Table2,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { apiFetch, PlanDetalle, PlanResumen } from '../lib/api';
@@ -53,6 +61,38 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
   const [detalle, setDetalle] = useState<PlanDetalle | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingDet, setLoadingDet] = useState(false);
+  const [planViewMode, setPlanViewMode] = useState<'organigrama' | 'tabla'>('organigrama');
+  const [hoveredMatId, setHoveredMatId] = useState<number | null>(null);
+  const [detailMat, setDetailMat] = useState<PlanDetalle['materias'][number] | null>(null);
+  const [matSearch, setMatSearch] = useState('');
+
+  // Grafo dinámico de correlatividades para exploración interactiva del plan
+  const planGraph = useMemo(() => {
+    const mats = detalle?.materias ?? [];
+    const byId = new Map(mats.map((m) => [m.id, m]));
+    const prereqsOf = new Map<number, Set<number>>();
+    const unlocksOf = new Map<number, Set<number>>();
+    for (const m of mats) {
+      prereqsOf.set(m.id, new Set());
+      unlocksOf.set(m.id, new Set());
+    }
+    for (const m of mats) {
+      for (const r of m.correlatividades) {
+        if (r.requiereMateriaId && byId.has(r.requiereMateriaId)) {
+          prereqsOf.get(m.id)!.add(r.requiereMateriaId);
+          unlocksOf.get(r.requiereMateriaId)!.add(m.id);
+        } else if (r.requiereAnio) {
+          for (const prev of mats) {
+            if (prev.anio === r.requiereAnio && prev.id !== m.id) {
+              prereqsOf.get(m.id)!.add(prev.id);
+              unlocksOf.get(prev.id)!.add(m.id);
+            }
+          }
+        }
+      }
+    }
+    return { byId, prereqsOf, unlocksOf };
+  }, [detalle]);
 
   // Modal Plan (Alta / Modificación)
   const [planModalOpen, setPlanModalOpen] = useState(false);
@@ -370,30 +410,222 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
             </div>
           </div>
 
-          {canEdit && detalle && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openEditPlanModal(detalle)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
-              >
-                <Edit3 className="h-3.5 w-3.5" /> Editar Plan
-              </button>
-              <button
-                type="button"
-                onClick={openNewMatModal}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-[#0D9488]"
-              >
-                <Plus className="h-4 w-4" /> Nueva Materia
-              </button>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {detalle && (
+              <>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                  <input
+                    type="search"
+                    value={matSearch}
+                    onChange={(e) => setMatSearch(e.target.value)}
+                    placeholder="Buscar materia..."
+                    className="w-40 rounded-xl border border-[var(--border)] bg-[var(--bg)] py-1.5 pl-8 pr-2.5 text-xs"
+                  />
+                </div>
+                <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPlanViewMode('organigrama')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                      planViewMode === 'organigrama'
+                        ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" /> Organigrama
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanViewMode('tabla')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                      planViewMode === 'tabla'
+                        ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    <Table2 className="h-3.5 w-3.5" /> Tabla
+                  </button>
+                </div>
+              </>
+            )}
+            {canEdit && detalle && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openEditPlanModal(detalle)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+                >
+                  <Edit3 className="h-3.5 w-3.5" /> Editar Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewMatModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-[#0D9488]"
+                >
+                  <Plus className="h-4 w-4" /> Nueva Materia
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {loadingDet || !detalle ? (
           <div className="flex items-center justify-center py-16 text-sm text-[var(--text-muted)]">
             <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
             Cargando unidades curriculares...
+          </div>
+        ) : planViewMode === 'organigrama' ? (
+          <div className="space-y-1">
+            {/* Leyenda interactiva */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-[11px] text-[var(--text-muted)]">
+              <span>
+                Pasá el cursor por una materia para resaltar dinámicamente sus correlativas y qué materias habilita; hacé clic para ver su ficha completa.
+              </span>
+              <div className="flex flex-wrap items-center gap-3 font-semibold">
+                <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Requisito previo
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#0D9488]" /> Habilita en años sig.
+                </span>
+              </div>
+            </div>
+
+            {[1, 2, 3].map((anio, idx) => {
+              const q = matSearch.trim().toLowerCase();
+              const mats = detalle.materias.filter((m) => {
+                if (m.anio !== anio) return false;
+                if (!q) return true;
+                return (
+                  m.nombre.toLowerCase().includes(q) ||
+                  String(m.numero).includes(q) ||
+                  m.campo.toLowerCase().includes(q) ||
+                  m.regimen.toLowerCase().includes(q)
+                );
+              });
+              const activeFocusId = hoveredMatId ?? detailMat?.id ?? null;
+              const activePrereqs = activeFocusId ? planGraph.prereqsOf.get(activeFocusId) : undefined;
+              const activeUnlocks = activeFocusId ? planGraph.unlocksOf.get(activeFocusId) : undefined;
+
+              return (
+                <div key={anio}>
+                  {idx > 0 && (
+                    <div className="flex flex-col items-center py-1.5 text-[var(--border-strong)]">
+                      <div className="h-4 w-0.5 bg-[var(--border-strong)]" />
+                      <ChevronDown className="-mt-1.5 h-4 w-4 text-[var(--accent)]" />
+                    </div>
+                  )}
+                  <div className="siga-card p-4">
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                        {anio}° Año · Estrato Curricular {anio}
+                      </span>
+                      <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                        {mats.length} {mats.length === 1 ? 'unidad curricular' : 'unidades curriculares'}
+                      </span>
+                    </div>
+
+                    {mats.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-[var(--text-muted)]">
+                        Sin materias en {anio}° año{q ? ' para ese filtro' : ''}.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap justify-center gap-3">
+                        {mats.map((m) => {
+                          const isFocused = activeFocusId === m.id;
+                          const isPrereq = Boolean(activePrereqs?.has(m.id));
+                          const isUnlocked = Boolean(activeUnlocks?.has(m.id));
+                          const isDimmed =
+                            activeFocusId !== null && !isFocused && !isPrereq && !isUnlocked;
+
+                          const reqCount = planGraph.prereqsOf.get(m.id)?.size ?? 0;
+                          const unlockCount = planGraph.unlocksOf.get(m.id)?.size ?? 0;
+
+                          let cardTone =
+                            'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--accent)]';
+                          if (isFocused) {
+                            cardTone =
+                              'border-[#0F2744] bg-[var(--surface)] ring-2 ring-[#0F2744] dark:border-[#0D9488] dark:ring-[#0D9488] shadow-md -translate-y-0.5';
+                          } else if (isPrereq) {
+                            cardTone =
+                              'border-amber-500 bg-amber-500/10 ring-2 ring-amber-500/50 shadow-sm -translate-y-0.5';
+                          } else if (isUnlocked) {
+                            cardTone =
+                              'border-[#0D9488] bg-[var(--accent-soft)] ring-2 ring-[#0D9488]/50 shadow-sm -translate-y-0.5';
+                          }
+
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onMouseEnter={() => setHoveredMatId(m.id)}
+                              onMouseLeave={() => setHoveredMatId(null)}
+                              onFocus={() => setHoveredMatId(m.id)}
+                              onBlur={() => setHoveredMatId(null)}
+                              onClick={() => setDetailMat(m)}
+                              className={`flex min-w-[220px] max-w-[275px] flex-1 flex-col justify-between rounded-xl border p-3.5 text-left transition duration-200 ${cardTone} ${
+                                isDimmed ? 'opacity-45' : 'opacity-100'
+                              }`}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
+                                    UC {String(m.numero).padStart(2, '0')} · {m.regimen}
+                                  </span>
+                                  <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--text-muted)]">
+                                    {m.campo}
+                                  </span>
+                                </div>
+
+                                {(isPrereq || isUnlocked) && (
+                                  <span
+                                    className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                      isPrereq
+                                        ? 'bg-amber-500 text-white'
+                                        : 'bg-[#0D9488] text-white'
+                                    }`}
+                                  >
+                                    {isPrereq ? '← Requisito previo' : '→ Se habilita'}
+                                  </span>
+                                )}
+
+                                <h4 className="mt-1.5 font-display text-sm font-bold leading-snug text-[var(--text)]">
+                                  {m.nombre}
+                                </h4>
+                              </div>
+
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border)]/60 pt-2 text-[11px] text-[var(--text-muted)]">
+                                <span className="inline-flex items-center gap-1 font-mono">
+                                  <Clock className="h-3 w-3" /> {m.hcSemanales}h/s · {m.hcTotales}h
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {m.parejaPedagogica && (
+                                    <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-semibold text-violet-700 dark:text-violet-300">
+                                      <Users className="h-2.5 w-2.5" /> 2
+                                    </span>
+                                  )}
+                                  {reqCount > 0 && (
+                                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono font-semibold text-amber-800 dark:text-amber-300">
+                                      ←{reqCount}
+                                    </span>
+                                  )}
+                                  {unlockCount > 0 && (
+                                    <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono font-semibold text-[var(--accent)]">
+                                      →{unlockCount}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           [1, 2, 3].map((anio) => {
@@ -486,6 +718,205 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
             );
           })
         )}
+
+        {/* Modal Detalle de Materia (Portal directo a document.body) */}
+        {detailMat &&
+          detalle &&
+          createPortal(
+            <div
+              className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={() => setDetailMat(null)}
+            >
+              <div
+                className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {(() => {
+                  const reqIds = Array.from(planGraph.prereqsOf.get(detailMat.id) ?? []);
+                  const unlockIds = Array.from(planGraph.unlocksOf.get(detailMat.id) ?? []);
+                  const campoLabel =
+                    CAMPOS.find((c) => c.value === detailMat.campo)?.label ?? detailMat.campo;
+                  return (
+                    <>
+                      <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] p-5">
+                        <div>
+                          <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                            UC {String(detailMat.numero).padStart(2, '0')} · {detailMat.anio}° Año · {detailMat.regimen}
+                          </span>
+                          <h3 className="mt-1 font-display text-xl font-bold text-[var(--text)]">
+                            {detailMat.nombre}
+                          </h3>
+                          <p className="mt-1 text-xs text-[var(--text-muted)]">{campoLabel}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailMat(null)}
+                          className="rounded-lg p-1 hover:bg-[var(--bg-subtle)]"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="space-y-4 p-5 text-xs">
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                            <p className="text-[11px] text-[var(--text-muted)]">Carga semanal</p>
+                            <p className="mt-0.5 font-mono text-sm font-bold">{detailMat.hcSemanales} hs</p>
+                          </div>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                            <p className="text-[11px] text-[var(--text-muted)]">Carga total</p>
+                            <p className="mt-0.5 font-mono text-sm font-bold">{detailMat.hcTotales} hs</p>
+                          </div>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                            <p className="text-[11px] text-[var(--text-muted)]">Docentes</p>
+                            <p className="mt-0.5 font-mono text-sm font-bold">
+                              {detailMat.cantidadDocentes}
+                              {detailMat.parejaPedagogica ? ' (Pareja)' : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Correlativas requeridas */}
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5">
+                          <p className="font-semibold text-amber-800 dark:text-amber-300">
+                            Correlativas que requiere ({detailMat.correlatividades.length} regla/s)
+                          </p>
+                          {detailMat.correlatividades.length === 0 ? (
+                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                              Sin correlativas previas (acceso directo).
+                            </p>
+                          ) : (
+                            <div className="mt-2 space-y-1.5">
+                              {detailMat.correlatividades.map((r, i) => {
+                                const targetMat = r.requiereMateriaId
+                                  ? planGraph.byId.get(r.requiereMateriaId)
+                                  : undefined;
+                                const tipoLabel =
+                                  CORREL_TIPOS.find((t) => t.value === r.tipo)?.label ?? r.tipo;
+                                return (
+                                  <div
+                                    key={r.id ?? i}
+                                    className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5"
+                                  >
+                                    <div>
+                                      <p className="font-semibold text-[var(--text)]">
+                                        {targetMat
+                                          ? `UC ${targetMat.numero} · ${targetMat.nombre}`
+                                          : r.requiereAnio
+                                            ? `${r.requiereAnio}° Año completo`
+                                            : 'Regla normativa'}
+                                      </p>
+                                      <p className="text-[11px] text-[var(--text-muted)]">{tipoLabel}</p>
+                                    </div>
+                                    {targetMat && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setDetailMat(targetMat)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:opacity-80"
+                                      >
+                                        Ver <ArrowRight className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Materias que habilita */}
+                        <div className="rounded-xl border border-[#0D9488]/30 bg-[var(--accent-soft)]/40 p-3.5">
+                          <p className="font-semibold text-[var(--accent)]">
+                            Materias que habilita ({unlockIds.length})
+                          </p>
+                          {unlockIds.length === 0 ? (
+                            <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                              Materia de cierre o sin dependientes posteriores directos.
+                            </p>
+                          ) : (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {unlockIds.map((uid) => {
+                                const u = planGraph.byId.get(uid);
+                                if (!u) return null;
+                                return (
+                                  <button
+                                    key={uid}
+                                    type="button"
+                                    onClick={() => setDetailMat(u)}
+                                    className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                                  >
+                                    UC {u.numero} ({u.anio}°) · {u.nombre}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {reqIds.length > 0 && (
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Consejo: tocá cualquier materia vinculada arriba para navegar por toda la cadena del plan sin cerrar la ficha.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-5 py-3.5">
+                        {canEdit ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = detailMat;
+                                setDetailMat(null);
+                                setCorrelMat(target);
+                                const prevMat = detalle.materias.find((x) => x.id !== target.id);
+                                setCReqMatId(prevMat ? String(prevMat.id) : '');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+                            >
+                              <GitBranch className="h-3.5 w-3.5 text-[var(--accent)]" /> Correlativas
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const target = detailMat;
+                                setDetailMat(null);
+                                openEditMatModal(target);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-bold text-white dark:bg-[#0D9488]"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" /> Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const target = detailMat;
+                                setDetailMat(null);
+                                await handleDeleteMateria(target);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl border border-rose-500/35 px-3 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Eliminar
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[var(--text-muted)]">Modo consulta</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDetailMat(null)}
+                          className="rounded-xl border border-[var(--border)] px-4 py-1.5 text-xs font-semibold"
+                        >
+                          Cerrar
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>,
+            document.body,
+          )}
 
         {/* Modal Materia */}
         {matModalOpen && (
