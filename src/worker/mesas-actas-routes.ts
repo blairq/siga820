@@ -6,7 +6,7 @@ import {
   type CondicionCalificacion,
 } from '../domain';
 import {
-  getEffectivePermissionsForRole,
+  getEffectivePermissionsForUser,
   requireAuth,
   requirePermission,
 } from './auth';
@@ -139,8 +139,8 @@ async function canManageMesaForPlan(
   user: { userId: number; rol: 'ESTUDIANTE' | 'DOCENTE' | 'SECRETARIA' | 'ADMIN' | 'AUDITORIA' },
   planId: number,
 ): Promise<boolean> {
-  if (user.rol === 'AUDITORIA') return false;
-  const perms = await getEffectivePermissionsForRole(db, user.rol);
+  const { roles, permisos: perms } = await getEffectivePermissionsForUser(db, user.userId, user.rol);
+  if (roles.length === 1 && roles[0] === 'AUDITORIA') return false;
   if (perms.has('mesas:gestionar')) return true;
   const coordPlans = await getUserCoordinatedPlanIds(db, user.userId);
   return coordPlans.has(planId);
@@ -387,7 +387,7 @@ export function registerMesasActasRoutes(
       )
         .bind(...params)
         .all(),
-      getEffectivePermissionsForRole(c.env.DB, user.rol),
+      getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol).then((r) => r.permisos),
       getUserCoordinatedPlanIds(c.env.DB, user.userId),
       c.env.DB.prepare(`SELECT id FROM docentes_perfil WHERE usuario_id = ? LIMIT 1`)
         .bind(user.userId)
@@ -734,7 +734,7 @@ export function registerMesasActasRoutes(
       )
         .bind(id)
         .all(),
-      getEffectivePermissionsForRole(c.env.DB, user.rol),
+      getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol).then((r) => r.permisos),
       getUserCoordinatedPlanIds(c.env.DB, user.userId),
     ]);
 
@@ -845,7 +845,11 @@ export function registerMesasActasRoutes(
       }>();
     if (!mesa) return c.json({ error: 'Mesa de final no encontrada.' }, 404);
 
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     const coordPlans = await getUserCoordinatedPlanIds(c.env.DB, user.userId);
     if (user.rol === 'AUDITORIA' || (!perms.has('calificaciones:cargar') && !coordPlans.has(mesa.plan_id))) {
       return c.json({ error: 'Permisos insuficientes para registrar resultados en esta mesa.' }, 403);
@@ -990,7 +994,11 @@ export function registerMesasActasRoutes(
       .first<{ id: number; plan_id: number; libro: string | null; folio: string | null }>();
     if (!mesa) return c.json({ error: 'Mesa de final no encontrada.' }, 404);
 
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     const coordPlans = await getUserCoordinatedPlanIds(c.env.DB, user.userId);
     if (user.rol === 'AUDITORIA' || (!perms.has('actas_final:cargar') && !coordPlans.has(mesa.plan_id))) {
       return c.json({ error: 'Permiso insuficiente (actas_final:cargar) para subir actas.' }, 403);
@@ -1118,7 +1126,7 @@ export function registerMesasActasRoutes(
 
     // P0 Seguridad: impedir que estudiantes u otros roles sin permiso accedan a actas firmadas con PII de terceros
     const [perms, coordPlans] = await Promise.all([
-      getEffectivePermissionsForRole(c.env.DB, user.rol),
+      getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol).then((r) => r.permisos),
       getUserCoordinatedPlanIds(c.env.DB, user.userId),
     ]);
     const canViewActa =
@@ -1175,7 +1183,11 @@ export function registerMesasActasRoutes(
       }>();
     if (!row) return c.json({ error: 'Acta no encontrada.' }, 404);
 
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     const coordPlans = await getUserCoordinatedPlanIds(c.env.DB, user.userId);
     if (user.rol === 'AUDITORIA' || (!perms.has('actas_final:cargar') && !coordPlans.has(row.plan_id))) {
       return c.json({ error: 'Permisos insuficientes.' }, 403);

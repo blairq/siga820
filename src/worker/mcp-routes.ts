@@ -476,6 +476,19 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_delete_organigrama_cargo',
+    description: 'Da de baja lógica un cargo del Organigrama Institucional (reasignando sus sub-cargos al padre).',
+    requiredScope: 'write:organigrama',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'ID del cargo a dar de baja' },
+      },
+      required: ['id'],
+    },
+  },
+  {
     name: 'siga_create_ventana',
     description: 'Crea y habilita una ventana de inscripción (CURSADA o FINAL).',
     requiredScope: 'write:calendario',
@@ -1527,6 +1540,35 @@ export function registerMcpRoutes(
               detalle: { nombreCargo },
             });
             return okTool({ ok: true, id: newId });
+          }
+
+          case 'siga_delete_organigrama_cargo': {
+            const cid = Number(args.id);
+            const row = await c.env.DB.prepare(
+              `SELECT id, parent_id, nombre_cargo FROM organigrama_cargos WHERE id = ? AND activo = 1 LIMIT 1`,
+            )
+              .bind(cid)
+              .first<{ id: number; parent_id: number | null; nombre_cargo: string }>();
+            if (!row) return okTool({ error: 'Cargo no encontrado.' });
+            await c.env.DB.prepare(
+              `UPDATE organigrama_cargos SET parent_id = ? WHERE parent_id = ?`,
+            )
+              .bind(row.parent_id, cid)
+              .run();
+            await c.env.DB.prepare(
+              `UPDATE organigrama_cargos SET activo = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`,
+            )
+              .bind(cid)
+              .run();
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_BAJA_ORGANIGRAMA',
+              entidad: 'organigrama_cargos',
+              entidadId: cid,
+              detalle: { nombreCargo: row.nombre_cargo },
+            });
+            return okTool({ ok: true, deletedId: cid });
           }
 
           case 'siga_create_ventana': {

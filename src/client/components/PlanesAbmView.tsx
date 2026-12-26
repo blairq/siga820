@@ -41,11 +41,15 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
   const hashRoute = useHashRoute();
   const [vigentes, setVigentes] = useState<PlanResumen[]>([]);
   const [historicos, setHistoricos] = useState<PlanResumen[]>([]);
-  const [selectedCodigo, setSelectedCodigo] = useState<string | null>(() =>
-    hashRoute.segments[1] === 'planes' && hashRoute.segments[2]
-      ? decodeURIComponent(hashRoute.segments[2])
-      : null,
-  );
+  const [selectedCodigo, setSelectedCodigo] = useState<string | null>(() => {
+    const seg =
+      hashRoute.segments[0] === 'planes'
+        ? hashRoute.segments[1]
+        : hashRoute.segments[1] === 'planes'
+          ? hashRoute.segments[2]
+          : undefined;
+    return seg ? decodeURIComponent(seg) : null;
+  });
   const [detalle, setDetalle] = useState<PlanDetalle | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingDet, setLoadingDet] = useState(false);
@@ -119,10 +123,10 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
     loadPlanes();
   }, [loadPlanes]);
 
-  // Sincronizar con hash #/admin/planes/<codigo>
+  // Sincronizar con hash #/planes/<codigo>
   useEffect(() => {
-    if (hashRoute.segments[1] === 'planes') {
-      const code = hashRoute.segments[2] ? decodeURIComponent(hashRoute.segments[2]) : null;
+    if (hashRoute.segments[0] === 'planes') {
+      const code = hashRoute.segments[1] ? decodeURIComponent(hashRoute.segments[1]) : null;
       setSelectedCodigo(code);
     }
   }, [hashRoute.segments]);
@@ -136,15 +140,13 @@ export function PlanesAbmView({ canEdit, notify }: Props) {
   }, [selectedCodigo, loadDetalle]);
 
   const openPlan = (codigo: string) => {
-    const roleSlug = hashRoute.segments[0] || 'admin';
     setSelectedCodigo(codigo);
-    navigateHash(`/${roleSlug}/planes/${encodeURIComponent(codigo)}`);
+    navigateHash(`/planes/${encodeURIComponent(codigo)}`);
   };
 
   const closePlan = () => {
-    const roleSlug = hashRoute.segments[0] || 'admin';
     setSelectedCodigo(null);
-    navigateHash(`/${roleSlug}/planes`);
+    navigateHash('/planes');
   };
 
   const openNewPlanModal = () => {

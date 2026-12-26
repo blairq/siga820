@@ -839,7 +839,8 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
       nombre: row.nombre,
     });
 
-    const permisos = Array.from(await getEffectivePermissionsForRole(c.env.DB, row.rol));
+    const eff = await getEffectivePermissionsForUser(c.env.DB, row.id, row.rol);
+    const permisos = Array.from(eff.permisos);
 
     return c.json({
       ok: true,
@@ -848,8 +849,9 @@ export function registerAuthRoutes(app: Hono<{ Bindings: Env; Variables: AppVars
         userId: row.id,
         email: row.email,
         rol: row.rol,
+        roles: eff.roles,
         nombre: row.nombre,
-        readOnly: row.rol === 'AUDITORIA',
+        readOnly: eff.roles.length === 1 && eff.roles[0] === 'AUDITORIA',
         permisos,
       },
     });

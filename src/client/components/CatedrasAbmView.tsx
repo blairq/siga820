@@ -49,7 +49,9 @@ interface Props {
 export function CatedrasAbmView({ canEdit, notify }: Props) {
   const hashRoute = useHashRoute();
   const [subTab, setSubTabState] = useState<'listado' | 'calendario'>(() =>
-    hashRoute.segments[2] === 'calendario' ? 'calendario' : 'listado',
+    hashRoute.segments[1] === 'calendario' || hashRoute.segments[2] === 'calendario'
+      ? 'calendario'
+      : 'listado',
   );
   const [catedras, setCatedras] = useState<CatedraAdminRow[]>([]);
   const [planes, setPlanes] = useState<PlanResumen[]>([]);
@@ -59,14 +61,13 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
 
   const setSubTab = (next: 'listado' | 'calendario') => {
     setSubTabState(next);
-    const roleSlug = hashRoute.segments[0] || 'admin';
-    navigateHash(`/${roleSlug}/catedras/${next}`);
+    navigateHash(`/catedras/${next}`);
   };
 
   useEffect(() => {
-    if (hashRoute.segments[1] === 'catedras') {
-      if (hashRoute.segments[2] === 'calendario' || hashRoute.segments[2] === 'listado') {
-        setSubTabState(hashRoute.segments[2]);
+    if (hashRoute.segments[0] === 'catedras') {
+      if (hashRoute.segments[1] === 'calendario' || hashRoute.segments[1] === 'listado') {
+        setSubTabState(hashRoute.segments[1]);
       }
     }
   }, [hashRoute.segments]);

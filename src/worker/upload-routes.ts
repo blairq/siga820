@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { getEffectivePermissionsForRole, requireAuth } from './auth';
+import { getEffectivePermissionsForUser, requireAuth } from './auth';
 import type { AppVars, Env } from './env';
 import { SECURITY_LIMITS, validateUploadedBinary } from './file-security';
 
@@ -153,7 +153,11 @@ export function registerResumableUploadRoutes(
       );
     }
 
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (d.target === 'documento_estudiante' && !perms.has('documentos:subir')) {
       return c.json({ error: 'Permiso insuficiente (documentos:subir).' }, 403);
     }

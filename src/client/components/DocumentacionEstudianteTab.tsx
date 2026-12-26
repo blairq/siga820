@@ -104,7 +104,8 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
   const [data, setData] = useState<EstudianteDocResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTabState] = useState<SubTab>(() => {
-    const seg = hashRoute.segments[2];
+    const seg =
+      hashRoute.segments[0] === 'documentacion' ? hashRoute.segments[1] : hashRoute.segments[2];
     return seg === 'institucional' || seg === 'academica' || seg === 'catedras' ? seg : 'catedras';
   });
   const [query, setQuery] = useState('');
@@ -112,16 +113,16 @@ export function DocumentacionEstudianteTab({ notify }: Props) {
 
   const setSubTab = useCallback((next: SubTab) => {
     setSubTabState(next);
-    navigateHash(`/estudiante/documentacion/${next}`);
+    navigateHash(`/documentacion/${next}`);
   }, []);
 
   useEffect(() => {
-    if (hashRoute.segments[0] === 'estudiante' && hashRoute.segments[1] === 'documentacion') {
-      const seg = hashRoute.segments[2];
+    if (hashRoute.segments[0] === 'documentacion') {
+      const seg = hashRoute.segments[1];
       if (seg === 'catedras' || seg === 'institucional' || seg === 'academica') {
         setSubTabState(seg);
       } else {
-        navigateHash(`/estudiante/documentacion/${subTab}`, { replace: true });
+        navigateHash(`/documentacion/${subTab}`, { replace: true });
       }
     }
   }, [hashRoute.segments, subTab]);

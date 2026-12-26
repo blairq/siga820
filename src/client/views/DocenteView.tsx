@@ -98,20 +98,22 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   const [alumnoSearch, setAlumnoSearch] = useState('');
   const [soloInscriptos, setSoloInscriptos] = useState(true);
   const [catSubTab, setCatSubTabState] = useState<'alumnos' | 'material'>(() =>
-    hashRoute.segments[3] === 'material' ? 'material' : 'alumnos',
+    hashRoute.segments[2] === 'material' || hashRoute.segments[3] === 'material'
+      ? 'material'
+      : 'alumnos',
   );
 
   const openCatedra = useCallback((cat: CatedraDocente, tab: 'alumnos' | 'material' = 'alumnos') => {
     setSelectedCat(cat);
     setCatSubTabState(tab);
     setAlumnoSearch('');
-    navigateHash(`/docente/inicio/catedra-${cat.id}/${tab}`);
+    navigateHash(`/mis-catedras/catedra-${cat.id}/${tab}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const closeCatedra = useCallback(() => {
     setSelectedCat(null);
-    navigateHash('/docente/inicio');
+    navigateHash('/mis-catedras');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -119,7 +121,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
     (next: 'alumnos' | 'material') => {
       setCatSubTabState(next);
       if (selectedCat) {
-        navigateHash(`/docente/inicio/catedra-${selectedCat.id}/${next}`);
+        navigateHash(`/mis-catedras/catedra-${selectedCat.id}/${next}`);
       }
     },
     [selectedCat],
@@ -127,9 +129,9 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
 
   useEffect(() => {
     if (activeSection !== 'inicio') return;
-    if (hashRoute.segments[0] === 'docente' && hashRoute.segments[1] === 'inicio') {
-      const catSeg = hashRoute.segments[2];
-      const tabSeg = hashRoute.segments[3];
+    if (hashRoute.segments[0] === 'mis-catedras') {
+      const catSeg = hashRoute.segments[1];
+      const tabSeg = hashRoute.segments[2];
       if (!catSeg) {
         setSelectedCat(null);
         return;

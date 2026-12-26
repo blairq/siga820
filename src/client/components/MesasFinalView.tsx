@@ -158,10 +158,16 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   const [onlyMyMesas, setOnlyMyMesas] = useState(false);
   const [onlyMissingActa, setOnlyMissingActa] = useState(false);
 
-  // Mesa seleccionada (#/<rol>/mesas/<id>)
+  // Mesa seleccionada (#/mesas/<id>)
   const [selectedMesaId, setSelectedMesaId] = useState<number | null>(() => {
-    if (hashRoute.segments[1] === 'mesas' && hashRoute.segments[2]) {
-      const n = Number.parseInt(hashRoute.segments[2], 10);
+    const idSeg =
+      hashRoute.segments[0] === 'mesas'
+        ? hashRoute.segments[1]
+        : hashRoute.segments[1] === 'mesas'
+          ? hashRoute.segments[2]
+          : undefined;
+    if (idSeg) {
+      const n = Number.parseInt(idSeg, 10);
       return Number.isFinite(n) && n > 0 ? n : null;
     }
     return null;
@@ -275,8 +281,8 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   }, [loadList]);
 
   useEffect(() => {
-    if (hashRoute.segments[1] === 'mesas') {
-      const n = hashRoute.segments[2] ? Number.parseInt(hashRoute.segments[2], 10) : NaN;
+    if (hashRoute.segments[0] === 'mesas') {
+      const n = hashRoute.segments[1] ? Number.parseInt(hashRoute.segments[1], 10) : NaN;
       setSelectedMesaId(Number.isFinite(n) && n > 0 ? n : null);
     }
   }, [hashRoute.segments]);
@@ -297,15 +303,13 @@ export function MesasFinalView({ isAdmin, canManageGlobal, notify }: Props) {
   }, [newPlanCodigo]);
 
   const openMesa = (id: number) => {
-    const roleSlug = hashRoute.segments[0] || 'docente';
     setSelectedMesaId(id);
-    navigateHash(`/${roleSlug}/mesas/${id}`);
+    navigateHash(`/mesas/${id}`);
   };
 
   const closeMesa = () => {
-    const roleSlug = hashRoute.segments[0] || 'docente';
     setSelectedMesaId(null);
-    navigateHash(`/${roleSlug}/mesas`);
+    navigateHash('/mesas');
   };
 
   const canCreateAnyMesa = canManageGlobal || misPlanesCoord.length > 0;

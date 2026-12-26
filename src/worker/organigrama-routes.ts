@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { getEffectivePermissionsForRole, requireAuth, requirePermission } from './auth';
+import { getEffectivePermissionsForUser, requireAuth, requirePermission } from './auth';
 import type { AppVars, Env } from './env';
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -227,8 +227,13 @@ export function registerOrganigramaRoutes(
   app.get('/api/organigrama', requireAuth(), async (c) => {
     await ensureOrganigramaTableAndSeed(c.env.DB);
     const user = c.get('user')!;
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
-    const canEdit = user.rol !== 'AUDITORIA' && perms.has('organigrama:editar');
+    const { roles, permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
+    const isOnlyAuditoria = roles.length === 1 && roles[0] === 'AUDITORIA';
+    const canEdit = !isOnlyAuditoria && perms.has('organigrama:editar');
 
     const [cargosRes, planesRes, usuariosRes] = await Promise.all([
       c.env.DB.prepare(

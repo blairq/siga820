@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import {
-  getEffectivePermissionsForRole,
+  getEffectivePermissionsForUser,
   requireAnyPermission,
   requireAuth,
   requirePermission,
@@ -1277,7 +1277,11 @@ export function registerDocsCalendarRoutes(
 
     const requiredPerm =
       ambito === 'INSTITUCIONAL' ? 'doc_institucional:gestionar' : 'doc_academica:gestionar';
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (!perms.has(requiredPerm)) {
       return c.json(
         {
@@ -1403,7 +1407,11 @@ export function registerDocsCalendarRoutes(
     const ambito = String(existing.ambito);
     const requiredPerm =
       ambito === 'INSTITUCIONAL' ? 'doc_institucional:gestionar' : 'doc_academica:gestionar';
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (!perms.has(requiredPerm)) {
       return c.json({ error: `Permiso insuficiente (${requiredPerm}).` }, 403);
     }
@@ -1461,7 +1469,11 @@ export function registerDocsCalendarRoutes(
 
     const requiredPerm =
       row.ambito === 'INSTITUCIONAL' ? 'doc_institucional:gestionar' : 'doc_academica:gestionar';
-    const perms = await getEffectivePermissionsForRole(c.env.DB, user.rol);
+    const { permisos: perms } = await getEffectivePermissionsForUser(
+      c.env.DB,
+      user.userId,
+      user.rol,
+    );
     if (!perms.has(requiredPerm)) {
       return c.json({ error: `Permiso insuficiente (${requiredPerm}).` }, 403);
     }

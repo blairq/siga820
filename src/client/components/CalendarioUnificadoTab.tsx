@@ -248,7 +248,8 @@ export function CalendarioUnificadoTab({ notify }: Props) {
   const [data, setData] = useState<EstudianteCalendarioResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [vista, setVistaState] = useState<VistaCal>(() => {
-    const seg = hashRoute.segments[2];
+    const seg =
+      hashRoute.segments[0] === 'calendario' ? hashRoute.segments[1] : hashRoute.segments[2];
     return seg === 'mensual' || seg === 'anual' || seg === 'semanal' ? seg : 'semanal';
   });
   const [cursor, setCursor] = useState(() => {
@@ -278,16 +279,16 @@ export function CalendarioUnificadoTab({ notify }: Props) {
 
   const setVista = useCallback((next: VistaCal) => {
     setVistaState(next);
-    navigateHash(`/estudiante/calendario/${next}`);
+    navigateHash(`/calendario/${next}`);
   }, []);
 
   useEffect(() => {
-    if (hashRoute.segments[0] === 'estudiante' && hashRoute.segments[1] === 'calendario') {
-      const seg = hashRoute.segments[2];
+    if (hashRoute.segments[0] === 'calendario') {
+      const seg = hashRoute.segments[1];
       if (seg === 'semanal' || seg === 'mensual' || seg === 'anual') {
         setVistaState(seg);
       } else {
-        navigateHash(`/estudiante/calendario/${vista}`, { replace: true });
+        navigateHash(`/calendario/${vista}`, { replace: true });
       }
     }
   }, [hashRoute.segments, vista]);

@@ -417,7 +417,7 @@ export function OrganigramaView({ notify }: Props) {
             </button>
           </div>
 
-          {canEdit && (
+          {canEdit ? (
             <button
               type="button"
               onClick={() => openNew()}
@@ -425,6 +425,10 @@ export function OrganigramaView({ notify }: Props) {
             >
               <Plus className="h-3.5 w-3.5" /> Nuevo Cargo
             </button>
+          ) : (
+            <span className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-muted)]">
+              Solo lectura (requiere permiso organigrama:editar)
+            </span>
           )}
         </div>
       </div>
