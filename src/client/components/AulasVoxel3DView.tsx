@@ -11,8 +11,10 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  DoorOpen,
   Edit3,
   Layers,
+  MapPin,
   Move3d,
   Palette,
   Plus,
@@ -36,13 +38,14 @@ export interface VoxelAula {
   nombre: string;
   edificio: string;
   piso: string;
-  tipo: 'AULA' | 'LABORATORIO' | 'TALLER' | 'AUDITORIO' | 'VIRTUAL' | 'OTRO';
+  tipo: 'AULA' | 'LABORATORIO' | 'TALLER' | 'AUDITORIO' | 'VIRTUAL' | 'ACCESO' | 'OTRO';
   capacidad: number | null;
   equipamiento: string | null;
   observaciones: string | null;
   activa: boolean;
   color: string | null;
   esDummy: boolean;
+  calleAcceso?: string | null;
   gridX: number;
   gridY: number;
   gridZ: number;
@@ -64,6 +67,7 @@ interface Props {
     piso: string;
     edificio: string;
     esDummy?: boolean;
+    tipo?: VoxelAula['tipo'];
   }) => void;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -79,6 +83,7 @@ const TIPO_COLORS: Record<VoxelAula['tipo'], { hex: number; css: string; label: 
   TALLER: { hex: 0xd97706, css: '#D97706', label: 'Taller' },
   AUDITORIO: { hex: 0x7c3aed, css: '#7C3AED', label: 'Auditorio' },
   VIRTUAL: { hex: 0x0891b2, css: '#0891B2', label: 'Virtual' },
+  ACCESO: { hex: 0x10b981, css: '#10B981', label: 'Acceso / Entrada' },
   OTRO: { hex: 0x64748b, css: '#64748B', label: 'Otro' },
 };
 
@@ -118,36 +123,61 @@ function resolveAulaCssColor(aula: VoxelAula): string {
   return TIPO_COLORS[aula.tipo]?.css ?? '#0D9488';
 }
 
-function makeLabelSprite(codigo: string, nombre: string, isDummy: boolean): THREE.Sprite {
+function makeLabelSprite(
+  codigo: string,
+  nombre: string,
+  isDummy: boolean,
+  isAcceso = false,
+  calleAcceso?: string | null,
+): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 160;
+  canvas.height = isAcceso && calleAcceso ? 196 : 160;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = isDummy ? 'rgba(71, 85, 105, 0.82)' : 'rgba(15, 39, 68, 0.88)';
+    ctx.fillStyle = isAcceso
+      ? 'rgba(6, 78, 59, 0.92)'
+      : isDummy
+        ? 'rgba(71, 85, 105, 0.82)'
+        : 'rgba(15, 39, 68, 0.88)';
     ctx.beginPath();
     ctx.roundRect(16, 16, canvas.width - 32, canvas.height - 32, 24);
     ctx.fill();
-    ctx.strokeStyle = isDummy ? 'rgba(226,232,240,0.35)' : 'rgba(255,255,255,0.22)';
+    ctx.strokeStyle = isAcceso
+      ? 'rgba(52, 211, 153, 0.7)'
+      : isDummy
+        ? 'rgba(226,232,240,0.35)'
+        : 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    ctx.fillStyle = isDummy ? '#E2E8F0' : '#5EEAD4';
+    ctx.fillStyle = isAcceso ? '#6EE7B7' : isDummy ? '#E2E8F0' : '#5EEAD4';
     ctx.font = 'bold 34px "IBM Plex Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(isDummy ? 'ESPACIO' : codigo.slice(0, 14), canvas.width / 2, 70);
+    ctx.fillText(
+      isAcceso ? 'ACCESO' : isDummy ? 'ESPACIO' : codigo.slice(0, 14),
+      canvas.width / 2,
+      68,
+    );
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 30px "IBM Plex Sans", sans-serif';
     const shortName = nombre.length > 22 ? `${nombre.slice(0, 21)}…` : nombre;
-    ctx.fillText(shortName, canvas.width / 2, 118);
+    ctx.fillText(shortName, canvas.width / 2, 114);
+
+    if (isAcceso && calleAcceso) {
+      ctx.fillStyle = '#A7F3D0';
+      ctx.font = '500 24px "IBM Plex Sans", sans-serif';
+      const shortCalle = calleAcceso.length > 28 ? `${calleAcceso.slice(0, 27)}…` : calleAcceso;
+      ctx.fillText(shortCalle, canvas.width / 2, 154);
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.15, 0.68, 1);
+  sprite.scale.set(2.25, isAcceso && calleAcceso ? 0.86 : 0.68, 1);
   return sprite;
 }
 
@@ -441,17 +471,109 @@ export default function AulasVoxel3DView({
       scene.add(grid);
     }
 
-    // Construir cajas voxel con esquinas redondeadas (aulas de colores + bloques grises dummy)
-    const aulaMeshes: THREE.Mesh[] = [];
+    // Construir cajas voxel con esquinas redondeadas (aulas, bloques dummy grises y pórticos especiales ACCESO)
+    const aulaMeshes: THREE.Object3D[] = [];
     for (const aula of visibleAulas) {
       const isSameFloor = activeFloor === 'ALL' || activeFloor === aula.gridY;
       const isSelected = aula.id === selectedId;
+      const isAcceso = aula.tipo === 'ACCESO';
       const bw = aula.spanX * CELL_PITCH - GAP;
       const bd = aula.spanZ * CELL_PITCH - GAP;
-      const bh = aula.esDummy ? BOX_HEIGHT * 0.78 : BOX_HEIGHT;
-
-      const geo = new RoundedBoxGeometry(bw, bh, bd, 4, 0.24);
       const baseColor = resolveAulaHexColor(aula, isDark);
+      const pos = gridToWorld(aula.gridX, aula.gridY, aula.gridZ, aula.spanX, aula.spanZ);
+      const floorY = aula.gridY * FLOOR_PITCH;
+
+      if (isAcceso) {
+        // Diseño especial ACCESO: plataforma baja (media altura) + pórtico/arco de ingreso con dintel y pilares
+        const group = new THREE.Group();
+        const padH = 0.24;
+        const archH = BOX_HEIGHT * 0.72;
+        const pillarW = 0.24;
+        const archDepth = Math.min(bd * 0.45, 0.55);
+
+        const baseMat = new THREE.MeshStandardMaterial({
+          color: baseColor,
+          roughness: 0.35,
+          metalness: 0.1,
+          emissive: isSelected ? baseColor : 0x000000,
+          emissiveIntensity: isSelected ? 0.32 : 0,
+          transparent: !isSameFloor || !aula.activa,
+          opacity: !aula.activa ? 0.35 : isSameFloor ? 0.96 : 0.18,
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: 0xfef3c7,
+          roughness: 0.25,
+          metalness: 0.15,
+          transparent: !isSameFloor || !aula.activa,
+          opacity: !aula.activa ? 0.35 : isSameFloor ? 1 : 0.18,
+        });
+
+        // Base redondeada de media altura (plataforma de entrada)
+        const pad = new THREE.Mesh(new RoundedBoxGeometry(bw, padH, bd, 3, 0.08), baseMat);
+        pad.position.set(0, padH / 2, 0);
+        pad.castShadow = isSameFloor;
+        pad.receiveShadow = true;
+        pad.userData = { aulaId: aula.id };
+        group.add(pad);
+
+        // Pilar izquierdo y derecho del pórtico
+        const leftPillar = new THREE.Mesh(
+          new RoundedBoxGeometry(pillarW, archH, archDepth, 3, 0.06),
+          baseMat,
+        );
+        leftPillar.position.set(-bw / 2 + pillarW / 2 + 0.08, padH + archH / 2 - 0.04, 0);
+        leftPillar.castShadow = isSameFloor;
+        leftPillar.userData = { aulaId: aula.id };
+        group.add(leftPillar);
+
+        const rightPillar = new THREE.Mesh(
+          new RoundedBoxGeometry(pillarW, archH, archDepth, 3, 0.06),
+          baseMat,
+        );
+        rightPillar.position.set(bw / 2 - pillarW / 2 - 0.08, padH + archH / 2 - 0.04, 0);
+        rightPillar.castShadow = isSameFloor;
+        rightPillar.userData = { aulaId: aula.id };
+        group.add(rightPillar);
+
+        // Dintel superior del arco de acceso
+        const lintel = new THREE.Mesh(
+          new RoundedBoxGeometry(bw - 0.12, 0.22, archDepth + 0.12, 3, 0.07),
+          accentMat,
+        );
+        lintel.position.set(0, padH + archH, 0);
+        lintel.castShadow = isSameFloor;
+        lintel.userData = { aulaId: aula.id };
+        group.add(lintel);
+
+        // Cono/flecha direccional sobre la plataforma indicando ingreso
+        const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 4), accentMat);
+        arrow.rotation.x = -Math.PI / 2;
+        arrow.position.set(0, padH + 0.16, 0);
+        arrow.userData = { aulaId: aula.id };
+        group.add(arrow);
+
+        group.position.set(pos.x, floorY + 0.06 + (isSelected ? 0.14 : 0), pos.z);
+        scene.add(group);
+        aulaMeshes.push(pad, leftPillar, rightPillar, lintel, arrow);
+
+        if (isSelected) {
+          const ringGeo = new RoundedBoxGeometry(bw + 0.16, 0.1, bd + 0.16, 3, 0.05);
+          const ringMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+          const ring = new THREE.Mesh(ringGeo, ringMat);
+          ring.position.set(pos.x, floorY + 0.05, pos.z);
+          scene.add(ring);
+        }
+
+        if (isSameFloor) {
+          const sprite = makeLabelSprite(aula.codigo, aula.nombre, false, true, aula.calleAcceso);
+          sprite.position.set(pos.x, group.position.y + padH + archH + 0.65, pos.z);
+          scene.add(sprite);
+        }
+        continue;
+      }
+
+      const bh = aula.esDummy ? BOX_HEIGHT * 0.78 : BOX_HEIGHT;
+      const geo = new RoundedBoxGeometry(bw, bh, bd, 4, 0.24);
       const mat = new THREE.MeshStandardMaterial({
         color: baseColor,
         roughness: aula.esDummy ? 0.78 : 0.3,
@@ -463,8 +585,7 @@ export default function AulasVoxel3DView({
       });
 
       const mesh = new THREE.Mesh(geo, mat);
-      const pos = gridToWorld(aula.gridX, aula.gridY, aula.gridZ, aula.spanX, aula.spanZ);
-      mesh.position.set(pos.x, aula.gridY * FLOOR_PITCH + bh / 2 + 0.08, pos.z);
+      mesh.position.set(pos.x, floorY + bh / 2 + 0.08, pos.z);
       if (isSelected) mesh.position.y += 0.16;
       mesh.castShadow = isSameFloor;
       mesh.receiveShadow = true;
@@ -476,7 +597,7 @@ export default function AulasVoxel3DView({
         const ringGeo = new RoundedBoxGeometry(bw + 0.16, 0.1, bd + 0.16, 3, 0.05);
         const ringMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf });
         const ring = new THREE.Mesh(ringGeo, ringMat);
-        ring.position.set(pos.x, aula.gridY * FLOOR_PITCH + 0.05, pos.z);
+        ring.position.set(pos.x, floorY + 0.05, pos.z);
         scene.add(ring);
       }
 
@@ -697,6 +818,24 @@ export default function AulasVoxel3DView({
             <>
               <button
                 type="button"
+                onClick={() => {
+                  const targetY = activeFloor === 'ALL' ? 0 : activeFloor;
+                  onNewAulaAt({
+                    gridX: 0,
+                    gridY: targetY,
+                    gridZ: 0,
+                    piso: floorLabel(targetY),
+                    edificio: edificioFilter === 'ALL' ? (edificioNames[0] ?? 'Sede Central') : edificioFilter,
+                    tipo: 'ACCESO',
+                  });
+                }}
+                title="Agregar bloque especial ACCESO (entrada / calle / dirección)"
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-500/25 dark:text-emerald-200"
+              >
+                <DoorOpen className="h-3.5 w-3.5" /> + Acceso
+              </button>
+              <button
+                type="button"
                 disabled={savingPos}
                 onClick={() => void handleQuickAddDummy()}
                 title="Agregar bloque gris estructural (pasillo, escalera, baños, etc.)"
@@ -764,6 +903,12 @@ export default function AulasVoxel3DView({
                   <p className="text-xs text-[var(--text-muted)]">
                     {floorLabel(selectedAula.gridY)} · Celda ({selectedAula.gridX + 1}, {selectedAula.gridZ + 1}) · {selectedAula.spanX}×{selectedAula.spanZ}
                   </p>
+                  {selectedAula.tipo === 'ACCESO' && (
+                    <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                      <MapPin className="h-3 w-3" />
+                      {selectedAula.calleAcceso || 'Sin calle/dirección especificada'}
+                    </p>
+                  )}
                 </div>
                 {canEdit && (
                   <button

@@ -44,7 +44,7 @@ import {
 import { getAuthMode, type AppVars, type Env, type RolUsuario } from './env';
 import { registerDocsCalendarRoutes } from './docs-calendar-routes';
 import { registerSetupRoutes } from './setup-routes';
-import { registerAbmRoutes } from './abm-routes';
+import { ensureRolesCatedraTable, registerAbmRoutes } from './abm-routes';
 import { registerCalendarAdvancedRoutes } from './calendar-advanced-routes';
 import { registerMcpRoutes } from './mcp-routes';
 import { registerMesasActasRoutes } from './mesas-actas-routes';
@@ -90,6 +90,7 @@ const ALL_TABLES = [
   'organigrama_cargos',
   'edificios',
   'aulas',
+  'roles_catedra',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
@@ -661,10 +662,7 @@ const crearCatedraSchema = z.object({
 
 const asignarDocenteCatedraSchema = z.object({
   docentePerfilId: z.coerce.number().int().positive(),
-  rolEnCatedra: z
-    .enum(['TITULAR', 'PAREJA_PEDAGOGICA', 'SUPLENTE', 'AYUDANTE'])
-    .optional()
-    .default('TITULAR'),
+  rolEnCatedra: z.string().trim().min(2).max(50).optional().default('TITULAR'),
 });
 
 const seedImportEstudianteSchema = z.object({
@@ -4062,22 +4060,38 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       .first<{ id: number }>();
     if (!existsDoc) return c.json({ error: 'Perfil docente no encontrado.' }, 404);
 
+    await ensureRolesCatedraTable(c.env.DB);
+    const rolRow = await c.env.DB.prepare(
+      `SELECT codigo FROM roles_catedra WHERE UPPER(codigo) = UPPER(?) AND activo = 1 LIMIT 1`,
+    )
+      .bind(parsed.data.rolEnCatedra.trim())
+      .first<{ codigo: string }>();
+    if (!rolRow) {
+      return c.json(
+        { error: `El rol de cátedra "${parsed.data.rolEnCatedra}" no existe o está inactivo.` },
+        400,
+      );
+    }
+
     await c.env.DB.prepare(
       `INSERT INTO catedra_docentes (catedra_id, docente_perfil_id, rol_en_catedra)
        VALUES (?, ?, ?)
        ON CONFLICT(catedra_id, docente_perfil_id) DO UPDATE SET rol_en_catedra = excluded.rol_en_catedra`,
     )
-      .bind(catedraId, parsed.data.docentePerfilId, parsed.data.rolEnCatedra)
+      .bind(catedraId, parsed.data.docentePerfilId, rolRow.codigo)
       .run();
 
     await writeAudit(c, {
       accion: 'ASIGNAR_DOCENTE_CATEDRA',
       entidad: 'catedra_docentes',
       entidadId: catedraId,
-      detalle: { docentePerfilId: parsed.data.docentePerfilId, rolEnCatedra: parsed.data.rolEnCatedra },
+      detalle: { docentePerfilId: parsed.data.docentePerfilId, rolEnCatedra: rolRow.codigo },
     });
 
-    return c.json({ ok: true, catedraId, docentePerfilId: parsed.data.docentePerfilId }, 201);
+    return c.json(
+      { ok: true, catedraId, docentePerfilId: parsed.data.docentePerfilId, rolEnCatedra: rolRow.codigo },
+      201,
+    );
   });
 
   app.delete('/api/admin/catedras/:id/docentes/:docenteId', requirePermission('catedras:administrar'), async (c) => {

@@ -52,6 +52,7 @@ import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
 import { OrganigramaView } from './components/OrganigramaView';
+import { GlobalNavSearch } from './components/GlobalNavSearch';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
 
 interface NavItem {
@@ -532,41 +533,45 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 lg:hidden">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="rounded-lg border border-[var(--border)] p-2"
-              aria-label="Cambiar tema"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-lg border border-[var(--border)] p-2 text-rose-500"
-              aria-label="Salir"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
+          <div className="flex items-center gap-2">
+            <GlobalNavSearch user={user} />
 
-          <div className="hidden items-center gap-2 lg:flex">
-            {user.planesCoordinados && user.planesCoordinados.length > 0 && (
-              <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                Coordinador: {user.planesCoordinados.map((p) => p.planNombre).join(', ')}
+            <div className="flex items-center gap-2 lg:hidden">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="rounded-lg border border-[var(--border)] p-2"
+                aria-label="Cambiar tema"
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="rounded-lg border border-[var(--border)] p-2 text-rose-500"
+                aria-label="Salir"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="hidden items-center gap-2 lg:flex">
+              {user.planesCoordinados && user.planesCoordinados.length > 0 && (
+                <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Coordinador: {user.planesCoordinados.map((p) => p.planNombre).join(', ')}
+                </span>
+              )}
+              {authMode === 'demo' && (
+                <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                  Modo Demo
+                </span>
+              )}
+              <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
+                {(user.roles && user.roles.length > 0 ? user.roles : [user.rol])
+                  .map((r) => ROL_LABELS[r])
+                  .join(' + ')}
               </span>
-            )}
-            {authMode === 'demo' && (
-              <span className="rounded-full bg-[var(--amber-soft)] px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                Modo Demo
-              </span>
-            )}
-            <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
-              {(user.roles && user.roles.length > 0 ? user.roles : [user.rol])
-                .map((r) => ROL_LABELS[r])
-                .join(' + ')}
-            </span>
+            </div>
           </div>
         </header>
 

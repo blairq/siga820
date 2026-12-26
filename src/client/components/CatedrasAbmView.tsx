@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Save,
   Table2,
+  Tags,
   Trash2,
   UserPlus,
   X,
@@ -47,6 +48,15 @@ interface DocenteOption {
   email: string;
 }
 
+interface RolCatedraRow {
+  id: number;
+  codigo: string;
+  nombre: string;
+  descripcion: string | null;
+  orden: number;
+  activo: boolean;
+}
+
 interface Props {
   canEdit: boolean;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -56,20 +66,32 @@ type AulaRow = VoxelAula;
 
 export function CatedrasAbmView({ canEdit, notify }: Props) {
   const hashRoute = useHashRoute();
-  const [subTab, setSubTabState] = useState<'listado' | 'calendario' | 'aulas'>(() => {
+  const [subTab, setSubTabState] = useState<'listado' | 'calendario' | 'aulas' | 'roles'>(() => {
     const seg = hashRoute.segments[1] ?? hashRoute.segments[2];
     if (seg === 'calendario') return 'calendario';
     if (seg === 'aulas') return 'aulas';
+    if (seg === 'roles') return 'roles';
     return 'listado';
   });
   const [aulasViewMode, setAulasViewMode] = useState<'voxel' | 'tabla' | 'edificios'>('voxel');
   const [catedras, setCatedras] = useState<CatedraAdminRow[]>([]);
   const [aulas, setAulas] = useState<AulaRow[]>([]);
   const [edificios, setEdificios] = useState<EdificioRow[]>([]);
+  const [rolesCatedra, setRolesCatedra] = useState<RolCatedraRow[]>([]);
   const [planes, setPlanes] = useState<PlanResumen[]>([]);
   const [docentes, setDocentes] = useState<DocenteOption[]>([]);
   const [planDetalle, setPlanDetalle] = useState<PlanDetalle | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // ABM Roles de Cátedra modal
+  const [rolModalOpen, setRolModalOpen] = useState(false);
+  const [editingRolId, setEditingRolId] = useState<number | null>(null);
+  const [rCodigo, setRCodigo] = useState('');
+  const [rNombre, setRNombre] = useState('');
+  const [rDescripcion, setRDescripcion] = useState('');
+  const [rOrden, setROrden] = useState('80');
+  const [rActivo, setRActivo] = useState(true);
+  const [savingRol, setSavingRol] = useState(false);
 
   // ABM Edificios modal
   const [edModalOpen, setEdModalOpen] = useState(false);
@@ -96,6 +118,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const [aActiva, setAActiva] = useState(true);
   const [aColor, setAColor] = useState('#0D9488');
   const [aEsDummy, setAEsDummy] = useState(false);
+  const [aCalleAcceso, setACalleAcceso] = useState('');
   const [aGridX, setAGridX] = useState(0);
   const [aGridY, setAGridY] = useState(0);
   const [aGridZ, setAGridZ] = useState(0);
@@ -103,7 +126,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   const [aSpanZ, setASpanZ] = useState(1);
   const [savingAula, setSavingAula] = useState(false);
 
-  const setSubTab = (next: 'listado' | 'calendario' | 'aulas') => {
+  const setSubTab = (next: 'listado' | 'calendario' | 'aulas' | 'roles') => {
     setSubTabState(next);
     navigateHash(`/catedras/${next}`);
   };
@@ -111,7 +134,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   useEffect(() => {
     if (hashRoute.segments[0] === 'catedras') {
       const seg = hashRoute.segments[1];
-      if (seg === 'calendario' || seg === 'listado' || seg === 'aulas') {
+      if (seg === 'calendario' || seg === 'listado' || seg === 'aulas' || seg === 'roles') {
         setSubTabState(seg);
       }
     }
@@ -134,12 +157,12 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
   // Asignar docente modal
   const [assignCat, setAssignCat] = useState<CatedraAdminRow | null>(null);
   const [selDocId, setSelDocId] = useState('');
-  const [selRol, setSelRol] = useState<'TITULAR' | 'PAREJA_PEDAGOGICA' | 'SUPLENTE' | 'AYUDANTE'>('TITULAR');
+  const [selRol, setSelRol] = useState<string>('TITULAR');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [cRes, pRes, dRes, aRes, eRes] = await Promise.all([
+      const [cRes, pRes, dRes, aRes, eRes, rRes] = await Promise.all([
         apiFetch<{ catedras: CatedraAdminRow[] }>('/api/admin/catedras'),
         apiFetch<{ vigentes: PlanResumen[]; planes: PlanResumen[] }>('/api/planes'),
         apiFetch<{ docentes: DocenteOption[] }>('/api/admin/docentes'),
@@ -147,10 +170,19 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
         apiFetch<{ edificios: EdificioRow[] }>('/api/edificios').catch(() => ({
           edificios: [] as EdificioRow[],
         })),
+        apiFetch<{ roles: RolCatedraRow[] }>('/api/roles-catedra').catch(() => ({
+          roles: [] as RolCatedraRow[],
+        })),
       ]);
       setCatedras(cRes.catedras);
       setAulas(aRes.aulas ?? []);
       setEdificios(eRes.edificios ?? []);
+      const loadedRoles = rRes.roles ?? [];
+      setRolesCatedra(loadedRoles);
+      const activeRoles = loadedRoles.filter((r) => r.activo);
+      if (activeRoles.length > 0 && !activeRoles.some((r) => r.codigo === selRol)) {
+        setSelRol(activeRoles[0].codigo);
+      }
       const list = pRes.vigentes.length > 0 ? pRes.vigentes : pRes.planes;
       setPlanes(list);
       setDocentes(dRes.docentes);
@@ -161,7 +193,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [notify, planCodigo, selDocId]);
+  }, [notify, planCodigo, selDocId, selRol]);
 
   useEffect(() => {
     load();
@@ -399,10 +431,159 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
         >
           <Building2 className="h-4 w-4" /> Aulas, Edificios y Pisos ({aulas.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('roles')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+            subTab === 'roles'
+              ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+              : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+          }`}
+        >
+          <Tags className="h-4 w-4" /> Roles de Cátedra ({rolesCatedra.length})
+        </button>
       </div>
 
       {subTab === 'calendario' ? (
         <CalendarioCatedrasCapasView notify={notify} />
+      ) : subTab === 'roles' ? (
+        <div className="space-y-4">
+          <div className="siga-card flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <h3 className="font-display text-lg font-bold">
+                Roles de Cátedra ({rolesCatedra.length})
+              </h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                Catálogo institucional de roles docentes disponibles al asignar equipos a cada cátedra.
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRolId(null);
+                  setRCodigo('');
+                  setRNombre('');
+                  setRDescripcion('');
+                  const nextOrden =
+                    rolesCatedra.length > 0
+                      ? Math.max(...rolesCatedra.map((r) => r.orden)) + 10
+                      : 10;
+                  setROrden(String(nextOrden));
+                  setRActivo(true);
+                  setRolModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F2744] px-3.5 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                <Plus className="h-4 w-4" /> Nuevo Rol
+              </button>
+            )}
+          </div>
+
+          <div className="siga-card p-5">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                    <th className="py-2 pr-3">Orden</th>
+                    <th className="py-2 pr-3">Código</th>
+                    <th className="py-2 pr-3">Nombre</th>
+                    <th className="py-2 pr-3">Descripción</th>
+                    <th className="py-2 pr-3">Estado</th>
+                    {canEdit && <th className="py-2 text-right">Acciones</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]/60">
+                  {rolesCatedra.map((rol) => (
+                    <tr key={rol.id} className={rol.activo ? '' : 'opacity-60'}>
+                      <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">{rol.orden}</td>
+                      <td className="py-2.5 pr-3 font-mono font-bold text-[var(--accent)]">
+                        {rol.codigo}
+                      </td>
+                      <td className="py-2.5 pr-3 font-semibold">{rol.nombre}</td>
+                      <td className="py-2.5 pr-3 text-[var(--text-muted)]">
+                        {rol.descripcion || '—'}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            rol.activo
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {rol.activo ? 'Activo' : 'Inactivo'}
+                        </span>
+                      </td>
+                      {canEdit && (
+                        <td className="py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRolId(rol.id);
+                                setRCodigo(rol.codigo);
+                                setRNombre(rol.nombre);
+                                setRDescripcion(rol.descripcion ?? '');
+                                setROrden(String(rol.orden));
+                                setRActivo(rol.activo);
+                                setRolModalOpen(true);
+                              }}
+                              className="rounded-lg border border-[var(--border)] p-1.5 hover:bg-[var(--bg-subtle)]"
+                              aria-label="Editar rol de cátedra"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (
+                                  !window.confirm(
+                                    `¿Eliminar el rol de cátedra "${rol.nombre}" (${rol.codigo})?`,
+                                  )
+                                ) {
+                                  return;
+                                }
+                                try {
+                                  await apiFetch(`/api/roles-catedra/${rol.id}`, {
+                                    method: 'DELETE',
+                                  });
+                                  notify('Rol de cátedra eliminado.', 'info');
+                                  await load();
+                                } catch (err) {
+                                  notify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Error eliminando rol de cátedra',
+                                    'error',
+                                  );
+                                }
+                              }}
+                              className="rounded-lg border border-rose-500/30 p-1.5 text-rose-600 hover:bg-rose-500/10"
+                              aria-label="Eliminar rol de cátedra"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  {rolesCatedra.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={canEdit ? 6 : 5}
+                        className="py-6 text-center text-xs text-[var(--text-muted)]"
+                      >
+                        No hay roles de cátedra registrados.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       ) : subTab === 'aulas' ? (
         <div className="space-y-4">
           <div className="siga-card flex flex-wrap items-center justify-between gap-3 p-4">
@@ -525,8 +706,9 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   setAEquipamiento(a.equipamiento ?? '');
                   setAObs(a.observaciones ?? '');
                   setAActiva(a.activa);
-                  setAColor(a.color ?? (a.esDummy ? '#94A3B8' : '#0D9488'));
+                  setAColor(a.color ?? (a.esDummy ? '#94A3B8' : a.tipo === 'ACCESO' ? '#10B981' : '#0D9488'));
                   setAEsDummy(a.esDummy);
+                  setACalleAcceso(a.calleAcceso ?? '');
                   setAGridX(a.gridX);
                   setAGridY(a.gridY);
                   setAGridZ(a.gridZ);
@@ -535,18 +717,20 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   setAulaModalOpen(true);
                 }}
                 onNewAulaAt={(pos) => {
+                  const isAcc = pos.tipo === 'ACCESO';
                   setEditingAulaId(null);
-                  setACodigo('');
-                  setANombre('');
+                  setACodigo(isAcc ? `ACC-${Math.floor(10 + Math.random() * 89)}` : '');
+                  setANombre(isAcc ? 'Acceso Principal' : '');
                   setAEdificio(pos.edificio);
                   setAPiso(pos.piso);
-                  setATipo('AULA');
-                  setACapacidad('35');
+                  setATipo(pos.tipo ?? 'AULA');
+                  setACapacidad(isAcc ? '' : '35');
                   setAEquipamiento('');
                   setAObs('');
                   setAActiva(true);
-                  setAColor(pos.esDummy ? '#94A3B8' : '#0D9488');
+                  setAColor(pos.esDummy ? '#94A3B8' : isAcc ? '#10B981' : '#0D9488');
                   setAEsDummy(Boolean(pos.esDummy));
+                  setACalleAcceso('');
                   setAGridX(pos.gridX);
                   setAGridY(pos.gridY);
                   setAGridZ(pos.gridZ);
@@ -738,24 +922,28 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 {cat.horario || 'Sin horario'} {cat.aula ? `· ${formatAula(cat.aula)}` : ''}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {cat.docentes.map((d) => (
-                  <span
-                    key={d.id}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-0.5 text-[11px] font-semibold"
-                  >
-                    {d.nombreCompleto} ({d.rolEnCatedra})
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveDocente(cat.id, d.id)}
-                        className="ml-0.5 text-rose-500 hover:text-rose-700"
-                        aria-label="Quitar docente"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                ))}
+                {cat.docentes.map((d) => {
+                  const rolLabel =
+                    rolesCatedra.find((r) => r.codigo === d.rolEnCatedra)?.nombre ?? d.rolEnCatedra;
+                  return (
+                    <span
+                      key={d.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 py-0.5 text-[11px] font-semibold"
+                    >
+                      {d.nombreCompleto} ({rolLabel})
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDocente(cat.id, d.id)}
+                          className="ml-0.5 text-rose-500 hover:text-rose-700"
+                          aria-label="Quitar docente"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
               </div>
             </div>
 
@@ -883,7 +1071,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
               >
                 <option value="__custom__">— Elegir aula del catálogo o escribir abajo —</option>
                 {aulas
-                  .filter((a) => a.activa && !a.esDummy)
+                  .filter((a) => a.activa && !a.esDummy && a.tipo !== 'ACCESO')
                   .map((a) => (
                     <option key={a.id} value={a.etiqueta}>
                       {a.etiqueta} ({a.tipo}{a.capacidad ? ` · ${a.capacidad} pers.` : ''})
@@ -971,13 +1159,16 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
               <label className="mb-1 block text-[11px] font-semibold">Rol en cátedra</label>
               <select
                 value={selRol}
-                onChange={(e) => setSelRol(e.target.value as typeof selRol)}
+                onChange={(e) => setSelRol(e.target.value)}
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
               >
-                <option value="TITULAR">Titular</option>
-                <option value="PAREJA_PEDAGOGICA">Pareja Pedagógica</option>
-                <option value="SUPLENTE">Suplente</option>
-                <option value="AYUDANTE">Ayudante</option>
+                {rolesCatedra
+                  .filter((r) => r.activo)
+                  .map((r) => (
+                    <option key={r.id} value={r.codigo}>
+                      {r.nombre}
+                    </option>
+                  ))}
               </select>
             </div>
             <div className="flex justify-end gap-2">
@@ -1019,6 +1210,7 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   activa: aActiva,
                   color: aColor,
                   esDummy: aEsDummy,
+                  calleAcceso: aTipo === 'ACCESO' ? aCalleAcceso.trim() || null : null,
                   gridX: aGridX,
                   gridY: aGridY,
                   gridZ: aGridZ,
@@ -1180,20 +1372,33 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                   <option value="TALLER">Taller</option>
                   <option value="AUDITORIO">Auditorio / SUM</option>
                   <option value="VIRTUAL">Aula Virtual</option>
+                  <option value="ACCESO">Acceso / Entrada (pórtico 3D)</option>
                   <option value="OTRO">Otro</option>
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold">Capacidad (personas)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={2000}
-                  value={aCapacidad}
-                  onChange={(e) => setACapacidad(e.target.value)}
-                  placeholder="35"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-[11px] font-semibold">
+                  {aTipo === 'ACCESO' ? 'Calle / Dirección del acceso *' : 'Capacidad (personas)'}
+                </label>
+                {aTipo === 'ACCESO' ? (
+                  <input
+                    type="text"
+                    value={aCalleAcceso}
+                    onChange={(e) => setACalleAcceso(e.target.value)}
+                    placeholder="Ej. Av. Fontana 450 / Calle Belgrano"
+                    className="w-full rounded-lg border border-emerald-500/45 bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                ) : (
+                  <input
+                    type="number"
+                    min={1}
+                    max={2000}
+                    value={aCapacidad}
+                    onChange={(e) => setACapacidad(e.target.value)}
+                    placeholder="35"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                  />
+                )}
               </div>
             </div>
 
@@ -1352,6 +1557,129 @@ export function CatedrasAbmView({ canEdit, notify }: Props) {
                 className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
               >
                 {savingEd ? 'Guardando...' : 'Guardar Edificio'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {/* Modal ABM Rol de Cátedra */}
+      {rolModalOpen && canEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingRol(true);
+              try {
+                const payload = {
+                  codigo: rCodigo.trim().toUpperCase().replace(/[\s-]+/g, '_'),
+                  nombre: rNombre.trim(),
+                  descripcion: rDescripcion.trim() || null,
+                  orden: Number(rOrden) || 100,
+                  activo: rActivo,
+                };
+                if (editingRolId) {
+                  await apiFetch(`/api/roles-catedra/${editingRolId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Rol de cátedra actualizado.', 'success');
+                } else {
+                  await apiFetch('/api/roles-catedra', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                  });
+                  notify('Rol de cátedra creado.', 'success');
+                }
+                setRolModalOpen(false);
+                await load();
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Error guardando rol de cátedra', 'error');
+              } finally {
+                setSavingRol(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold">
+                {editingRolId ? 'Editar Rol de Cátedra' : 'Nuevo Rol de Cátedra'}
+              </h3>
+              <button type="button" onClick={() => setRolModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Código *</label>
+                <input
+                  type="text"
+                  required
+                  value={rCodigo}
+                  onChange={(e) => setRCodigo(e.target.value.toUpperCase())}
+                  placeholder="Ej. ADSCRIPTO"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-xs uppercase"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold">Orden</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={9999}
+                  value={rOrden}
+                  onChange={(e) => setROrden(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Nombre visible *</label>
+              <input
+                type="text"
+                required
+                value={rNombre}
+                onChange={(e) => setRNombre(e.target.value)}
+                placeholder="Ej. Docente Adscripto"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold">Descripción (opcional)</label>
+              <input
+                type="text"
+                value={rDescripcion}
+                onChange={(e) => setRDescripcion(e.target.value)}
+                placeholder="Ej. Colaboración docente en prácticas y tutorías"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold">
+              <input
+                type="checkbox"
+                checked={rActivo}
+                onChange={(e) => setRActivo(e.target.checked)}
+              />
+              Rol activo (visible al asignar docentes a cátedras)
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRolModalOpen(false)}
+                className="rounded-xl border border-[var(--border)] px-4 py-2 text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingRol}
+                className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white dark:bg-[#0D9488]"
+              >
+                {savingRol ? 'Guardando...' : 'Guardar Rol'}
               </button>
             </div>
           </form>

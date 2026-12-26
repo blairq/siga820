@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(33);
+      expect(Object.keys(backupJson.tablas).length).toBe(34);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -1713,6 +1713,109 @@ describe('SIGA 820 API Integration Tests', () => {
         cookie: adminCookie,
         body: { rolesExtra: [], overrides: [] },
       });
+    });
+  });
+
+  describe('ABM de Roles de Cátedra y asignación dinámica', () => {
+    it('autoseedea los 7 roles institucionales, permite ABM completo y asignar roles nuevos a cátedras', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const docCookie = await loginAs('docente.demo@isettrelew.edu.ar');
+
+      // 1. GET /api/roles-catedra autenticado autoseedea los 7 roles base
+      const listRes = await api('GET', '/api/roles-catedra', { cookie: docCookie });
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        roles: Array<{ id: number; codigo: string; nombre: string; activo: boolean }>;
+      };
+      const codigos = listJson.roles.map((r) => r.codigo);
+      expect(codigos).toEqual(
+        expect.arrayContaining([
+          'TITULAR',
+          'PAREJA_PEDAGOGICA',
+          'INTERINO',
+          'SUPLENTE',
+          'AYUDANTE',
+          'JTP',
+          'TUTOR',
+        ]),
+      );
+
+      // 2. Docente sin permiso no puede crear roles
+      const forbiddenRes = await api('POST', '/api/roles-catedra', {
+        cookie: docCookie,
+        body: { codigo: 'ADSCRIPTO', nombre: 'Docente Adscripto', orden: 80 },
+      });
+      expect(forbiddenRes.status).toBe(403);
+
+      // 3. Admin crea un rol nuevo ADSCRIPTO
+      const createRes = await api('POST', '/api/roles-catedra', {
+        cookie: adminCookie,
+        body: {
+          codigo: 'adscripto',
+          nombre: 'Docente Adscripto',
+          descripcion: 'Colaboración en prácticas',
+          orden: 80,
+          activo: true,
+        },
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as { id: number; codigo: string };
+      expect(created.codigo).toBe('ADSCRIPTO');
+
+      // 4. Admin asigna el rol nuevo ADSCRIPTO a una cátedra existente (sin error de CHECK ni Zod)
+      const catsRes = await api('GET', '/api/admin/catedras', { cookie: adminCookie });
+      const catsJson = (await catsRes.json()) as { catedras: Array<{ id: number }> };
+      const docsRes = await api('GET', '/api/admin/docentes', { cookie: adminCookie });
+      const docsJson = (await docsRes.json()) as { docentes: Array<{ id: number }> };
+      expect(catsJson.catedras.length).toBeGreaterThan(0);
+      expect(docsJson.docentes.length).toBeGreaterThan(0);
+
+      const catedraId = catsJson.catedras[0].id;
+      const docenteId = docsJson.docentes[0].id;
+
+      const assignRes = await api('POST', `/api/admin/catedras/${catedraId}/docentes`, {
+        cookie: adminCookie,
+        body: { docentePerfilId: docenteId, rolEnCatedra: 'ADSCRIPTO' },
+      });
+      expect(assignRes.status).toBe(201);
+
+      // 5. No permite eliminar un rol que está en uso
+      const delInUse = await api('DELETE', `/api/roles-catedra/${created.id}`, {
+        cookie: adminCookie,
+      });
+      expect(delInUse.status).toBe(409);
+
+      // 6. PUT permite editar el rol
+      const updRes = await api('PUT', `/api/roles-catedra/${created.id}`, {
+        cookie: adminCookie,
+        body: {
+          codigo: 'ADSCRIPTO',
+          nombre: 'Adscripto de Cátedra',
+          descripcion: 'Actualizado',
+          orden: 85,
+          activo: true,
+        },
+      });
+      expect(updRes.status).toBe(200);
+
+      // 7. Rol inexistente/inactivo es rechazado al asignar docente
+      const invalidRolRes = await api('POST', `/api/admin/catedras/${catedraId}/docentes`, {
+        cookie: adminCookie,
+        body: { docentePerfilId: docenteId, rolEnCatedra: 'ROL_INEXISTENTE' },
+      });
+      expect(invalidRolRes.status).toBe(400);
+
+      // 8. Restaura TITULAR y permite eliminar ADSCRIPTO
+      const restoreRes = await api('POST', `/api/admin/catedras/${catedraId}/docentes`, {
+        cookie: adminCookie,
+        body: { docentePerfilId: docenteId, rolEnCatedra: 'TITULAR' },
+      });
+      expect(restoreRes.status).toBe(201);
+
+      const delRes = await api('DELETE', `/api/roles-catedra/${created.id}`, {
+        cookie: adminCookie,
+      });
+      expect(delRes.status).toBe(200);
     });
   });
 });

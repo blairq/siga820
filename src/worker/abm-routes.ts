@@ -127,6 +127,75 @@ const mesaUpdateSchema = z.object({
   estado: z.enum(['ABIERTA', 'CERRADA', 'SUSPENDIDA']).optional(),
 });
 
+export async function ensureRolesCatedraTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS roles_catedra (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo TEXT NOT NULL UNIQUE,
+        nombre TEXT NOT NULL,
+        descripcion TEXT,
+        orden INTEGER NOT NULL DEFAULT 10,
+        activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
+
+  // Migración idempotente para bases existentes que aún tengan CHECK rígido en catedra_docentes
+  const tableDef = await db
+    .prepare(
+      `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'catedra_docentes' LIMIT 1`,
+    )
+    .first<{ sql: string | null }>()
+    .catch(() => null);
+  if (tableDef?.sql && /CHECK\s*\(/i.test(tableDef.sql)) {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS catedra_docentes_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          catedra_id INTEGER NOT NULL REFERENCES catedras(id) ON DELETE CASCADE,
+          docente_perfil_id INTEGER NOT NULL REFERENCES docentes_perfil(id) ON DELETE CASCADE,
+          rol_en_catedra TEXT NOT NULL DEFAULT 'TITULAR',
+          UNIQUE (catedra_id, docente_perfil_id)
+        )`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO catedra_docentes_new (id, catedra_id, docente_perfil_id, rol_en_catedra)
+         SELECT id, catedra_id, docente_perfil_id, rol_en_catedra FROM catedra_docentes`,
+      )
+      .run();
+    await db.prepare(`DROP TABLE catedra_docentes`).run();
+    await db.prepare(`ALTER TABLE catedra_docentes_new RENAME TO catedra_docentes`).run();
+  }
+
+  const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM roles_catedra`).first<{ c: number }>();
+  if (Number(cnt?.c ?? 0) > 0) return;
+
+  const defaults = [
+    ['TITULAR', 'Titular', 'Docente titular responsable de la cátedra', 10],
+    ['PAREJA_PEDAGOGICA', 'Pareja Pedagógica', 'Docente en co-dictado o pareja pedagógica', 20],
+    ['INTERINO', 'Interino', 'Docente interino a cargo de la cátedra', 30],
+    ['SUPLENTE', 'Suplente', 'Docente suplente en reemplazo temporal', 40],
+    ['AYUDANTE', 'Ayudante de Cátedra', 'Ayudante de cátedra o auxiliar docente', 50],
+    ['JTP', 'Jefe de Trabajos Prácticos', 'Responsable de trabajos prácticos y laboratorio', 60],
+    ['TUTOR', 'Tutor / Acompañante', 'Tutor académico o acompañante de trayectorias', 70],
+  ] as const;
+
+  for (const [codigo, nombre, descripcion, orden] of defaults) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO roles_catedra (codigo, nombre, descripcion, orden, activo)
+         VALUES (?, ?, ?, ?, 1)`,
+      )
+      .bind(codigo, nombre, descripcion, orden)
+      .run();
+  }
+}
+
 export function registerAbmRoutes(
   app: Hono<{ Bindings: Env; Variables: AppVars }>,
 ): void {
@@ -865,7 +934,7 @@ export function registerAbmRoutes(
     nombre: z.string().trim().min(2).max(120),
     edificio: z.string().trim().min(1).max(120).default('Sede Central'),
     piso: z.string().trim().min(1).max(60).default('Planta Baja'),
-    tipo: z.enum(['AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'OTRO']).default('AULA'),
+    tipo: z.enum(['AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'ACCESO', 'OTRO']).default('AULA'),
     capacidad: z.coerce.number().int().min(1).max(2000).nullable().optional(),
     equipamiento: z.string().trim().max(300).nullable().optional(),
     observaciones: z.string().trim().max(400).nullable().optional(),
@@ -877,6 +946,7 @@ export function registerAbmRoutes(
       .nullable()
       .optional(),
     esDummy: z.boolean().optional().default(false),
+    calleAcceso: z.string().trim().max(200).nullable().optional(),
     gridX: z.coerce.number().int().min(0).max(50).optional().default(0),
     gridY: z.coerce.number().int().min(0).max(20).optional().default(0),
     gridZ: z.coerce.number().int().min(0).max(50).optional().default(0),
@@ -944,7 +1014,7 @@ export function registerAbmRoutes(
           edificio TEXT NOT NULL DEFAULT 'Sede Central',
           piso TEXT NOT NULL DEFAULT 'Planta Baja',
           tipo TEXT NOT NULL DEFAULT 'AULA' CHECK (
-            tipo IN ('AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'OTRO')
+            tipo IN ('AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'ACCESO', 'OTRO')
           ),
           capacidad INTEGER,
           equipamiento TEXT,
@@ -970,8 +1040,62 @@ export function registerAbmRoutes(
       'ALTER TABLE aulas ADD COLUMN span_z INTEGER NOT NULL DEFAULT 1',
       'ALTER TABLE aulas ADD COLUMN color TEXT',
       'ALTER TABLE aulas ADD COLUMN es_dummy INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE aulas ADD COLUMN calle_acceso TEXT',
     ]) {
       await db.prepare(col).run().catch(() => {});
+    }
+
+    // Si la tabla aulas heredó el CHECK viejo sin 'ACCESO', migrarla limpiamente preservando filas
+    try {
+      const schemaRow = await db
+        .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'aulas'`)
+        .first<{ sql: string | null }>();
+      if (schemaRow?.sql && !schemaRow.sql.includes("'ACCESO'")) {
+        await db.prepare(`PRAGMA foreign_keys = OFF`).run();
+        await db
+          .prepare(
+            `CREATE TABLE aulas_mig (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              codigo TEXT NOT NULL UNIQUE,
+              nombre TEXT NOT NULL,
+              edificio TEXT NOT NULL DEFAULT 'Sede Central',
+              piso TEXT NOT NULL DEFAULT 'Planta Baja',
+              tipo TEXT NOT NULL DEFAULT 'AULA' CHECK (
+                tipo IN ('AULA', 'LABORATORIO', 'TALLER', 'AUDITORIO', 'VIRTUAL', 'ACCESO', 'OTRO')
+              ),
+              capacidad INTEGER,
+              equipamiento TEXT,
+              observaciones TEXT,
+              activa INTEGER NOT NULL DEFAULT 1 CHECK (activa IN (0, 1)),
+              grid_x INTEGER NOT NULL DEFAULT 0,
+              grid_y INTEGER NOT NULL DEFAULT 0,
+              grid_z INTEGER NOT NULL DEFAULT 0,
+              span_x INTEGER NOT NULL DEFAULT 1,
+              span_z INTEGER NOT NULL DEFAULT 1,
+              color TEXT,
+              es_dummy INTEGER NOT NULL DEFAULT 0 CHECK (es_dummy IN (0, 1)),
+              calle_acceso TEXT,
+              created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+              updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+            )`,
+          )
+          .run();
+        await db
+          .prepare(
+            `INSERT INTO aulas_mig
+             (id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa,
+              grid_x, grid_y, grid_z, span_x, span_z, color, es_dummy, calle_acceso, created_at, updated_at)
+             SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa,
+              grid_x, grid_y, grid_z, span_x, span_z, color, es_dummy, calle_acceso, created_at, updated_at
+             FROM aulas`,
+          )
+          .run();
+        await db.prepare(`DROP TABLE aulas`).run();
+        await db.prepare(`ALTER TABLE aulas_mig RENAME TO aulas`).run();
+        await db.prepare(`PRAGMA foreign_keys = ON`).run();
+      }
+    } catch {
+      // ignore if already migrated
     }
 
     const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM aulas`).first<{ c: number }>();
@@ -1114,7 +1238,7 @@ export function registerAbmRoutes(
     await ensureAulasTableAndSeed(c.env.DB);
     const { results } = await c.env.DB.prepare(
       `SELECT id, codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa,
-              grid_x, grid_y, grid_z, span_x, span_z, color, es_dummy
+              grid_x, grid_y, grid_z, span_x, span_z, color, es_dummy, calle_acceso
        FROM aulas
        ORDER BY activa DESC, es_dummy ASC, edificio ASC, grid_y ASC, piso ASC, nombre ASC`,
     ).all();
@@ -1133,6 +1257,7 @@ export function registerAbmRoutes(
         activa: r.activa === 1,
         color: r.color ? String(r.color) : null,
         esDummy: r.es_dummy === 1,
+        calleAcceso: r.calle_acceso ? String(r.calle_acceso) : null,
         gridX: Number(r.grid_x ?? 0),
         gridY: Number(r.grid_y ?? 0),
         gridZ: Number(r.grid_z ?? 0),
@@ -1160,8 +1285,8 @@ export function registerAbmRoutes(
       if (dup) return c.json({ error: `Ya existe un aula con código "${d.codigo}".` }, 409);
 
       const ins = await c.env.DB.prepare(
-        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa, color, es_dummy, grid_x, grid_y, grid_z, span_x, span_z)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO aulas (codigo, nombre, edificio, piso, tipo, capacidad, equipamiento, observaciones, activa, color, es_dummy, calle_acceso, grid_x, grid_y, grid_z, span_x, span_z)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
         .bind(
           d.codigo,
@@ -1169,12 +1294,13 @@ export function registerAbmRoutes(
           d.edificio,
           d.piso,
           d.esDummy ? 'OTRO' : d.tipo,
-          d.esDummy ? null : (d.capacidad ?? null),
+          d.esDummy || d.tipo === 'ACCESO' ? null : (d.capacidad ?? null),
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
-          d.color ?? (d.esDummy ? '#94A3B8' : null),
+          d.color ?? (d.esDummy ? '#94A3B8' : d.tipo === 'ACCESO' ? '#10B981' : null),
           d.esDummy ? 1 : 0,
+          d.tipo === 'ACCESO' ? (d.calleAcceso ?? null) : null,
           d.gridX,
           d.gridY,
           d.gridZ,
@@ -1208,7 +1334,7 @@ export function registerAbmRoutes(
       await c.env.DB.prepare(
         `UPDATE aulas
          SET codigo = ?, nombre = ?, edificio = ?, piso = ?, tipo = ?, capacidad = ?,
-             equipamiento = ?, observaciones = ?, activa = ?, color = ?, es_dummy = ?,
+             equipamiento = ?, observaciones = ?, activa = ?, color = ?, es_dummy = ?, calle_acceso = ?,
              grid_x = ?, grid_y = ?, grid_z = ?, span_x = ?, span_z = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?`,
@@ -1219,12 +1345,13 @@ export function registerAbmRoutes(
           d.edificio,
           d.piso,
           d.esDummy ? 'OTRO' : d.tipo,
-          d.esDummy ? null : (d.capacidad ?? null),
+          d.esDummy || d.tipo === 'ACCESO' ? null : (d.capacidad ?? null),
           d.equipamiento ?? null,
           d.observaciones ?? null,
           d.activa ? 1 : 0,
-          d.color ?? (d.esDummy ? '#94A3B8' : null),
+          d.color ?? (d.esDummy ? '#94A3B8' : d.tipo === 'ACCESO' ? '#10B981' : null),
           d.esDummy ? 1 : 0,
+          d.tipo === 'ACCESO' ? (d.calleAcceso ?? null) : null,
           d.gridX,
           d.gridY,
           d.gridZ,
@@ -1299,6 +1426,195 @@ export function registerAbmRoutes(
         accion: 'BAJA_AULA',
         entidad: 'aulas',
         entidadId: id,
+      });
+      return c.json({ ok: true });
+    },
+  );
+
+  /* ================================================================ */
+  /* ABM DE ROLES DE CÁTEDRA                                          */
+  /* ================================================================ */
+  const rolCatedraSchema = z.object({
+    codigo: z
+      .string()
+      .trim()
+      .min(2)
+      .max(50)
+      .regex(/^[A-Za-z0-9_\-\s]+$/, 'El código solo puede contener letras, números, guiones o guion bajo.'),
+    nombre: z.string().trim().min(2).max(120),
+    descripcion: z.string().trim().max(300).nullable().optional(),
+    orden: z.coerce.number().int().min(0).max(9999).optional().default(100),
+    activo: z.boolean().optional().default(true),
+  });
+
+  function normalizeRolCatedraCodigo(raw: string): string {
+    return raw
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, '_')
+      .replace(/_+/g, '_');
+  }
+
+  app.get('/api/roles-catedra', requireAuth(), async (c) => {
+    await ensureRolesCatedraTable(c.env.DB);
+    const { results } = await c.env.DB.prepare(
+      `SELECT id, codigo, nombre, descripcion, orden, activo, created_at, updated_at
+       FROM roles_catedra
+       ORDER BY activo DESC, orden ASC, nombre ASC`,
+    ).all();
+
+    return c.json({
+      roles: ((results ?? []) as Array<Record<string, unknown>>).map((r) => ({
+        id: Number(r.id),
+        codigo: String(r.codigo),
+        nombre: String(r.nombre),
+        descripcion: r.descripcion ? String(r.descripcion) : null,
+        orden: Number(r.orden ?? 100),
+        activo: r.activo === 1,
+        createdAt: r.created_at ? String(r.created_at) : null,
+        updatedAt: r.updated_at ? String(r.updated_at) : null,
+      })),
+    });
+  });
+
+  app.post(
+    '/api/roles-catedra',
+    requireAnyPermission(['catedras:administrar', 'rbac:gestionar']),
+    async (c) => {
+      await ensureRolesCatedraTable(c.env.DB);
+      const body = await c.req.json().catch(() => null);
+      const parsed = rolCatedraSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de rol de cátedra inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      const codigo = normalizeRolCatedraCodigo(d.codigo);
+      const dup = await c.env.DB.prepare(
+        `SELECT id FROM roles_catedra WHERE UPPER(codigo) = UPPER(?) LIMIT 1`,
+      )
+        .bind(codigo)
+        .first<{ id: number }>();
+      if (dup) {
+        return c.json({ error: `Ya existe un rol de cátedra con código "${codigo}".` }, 409);
+      }
+
+      const ins = await c.env.DB.prepare(
+        `INSERT INTO roles_catedra (codigo, nombre, descripcion, orden, activo)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+        .bind(codigo, d.nombre, d.descripcion ?? null, d.orden, d.activo ? 1 : 0)
+        .run();
+      const newId = Number(ins.meta.last_row_id);
+
+      await writeAudit(c, {
+        accion: 'ALTA_ROL_CATEDRA',
+        entidad: 'roles_catedra',
+        entidadId: newId,
+        detalle: { codigo, nombre: d.nombre, orden: d.orden, activo: d.activo },
+      });
+
+      return c.json({ ok: true, id: newId, codigo }, 201);
+    },
+  );
+
+  app.put(
+    '/api/roles-catedra/:id',
+    requireAnyPermission(['catedras:administrar', 'rbac:gestionar']),
+    async (c) => {
+      await ensureRolesCatedraTable(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      if (!Number.isInteger(id) || id <= 0) {
+        return c.json({ error: 'ID de rol inválido.' }, 400);
+      }
+      const prev = await c.env.DB.prepare(
+        `SELECT id, codigo FROM roles_catedra WHERE id = ? LIMIT 1`,
+      )
+        .bind(id)
+        .first<{ id: number; codigo: string }>();
+      if (!prev) return c.json({ error: 'Rol de cátedra no encontrado.' }, 404);
+
+      const body = await c.req.json().catch(() => null);
+      const parsed = rolCatedraSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json({ error: 'Datos de rol de cátedra inválidos.', detalles: parsed.error.flatten() }, 400);
+      }
+      const d = parsed.data;
+      const codigo = normalizeRolCatedraCodigo(d.codigo);
+
+      const dup = await c.env.DB.prepare(
+        `SELECT id FROM roles_catedra WHERE UPPER(codigo) = UPPER(?) AND id != ? LIMIT 1`,
+      )
+        .bind(codigo, id)
+        .first<{ id: number }>();
+      if (dup) {
+        return c.json({ error: `Ya existe otro rol de cátedra con código "${codigo}".` }, 409);
+      }
+
+      await c.env.DB.prepare(
+        `UPDATE roles_catedra
+         SET codigo = ?, nombre = ?, descripcion = ?, orden = ?, activo = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(codigo, d.nombre, d.descripcion ?? null, d.orden, d.activo ? 1 : 0, id)
+        .run();
+
+      // Si cambió el código, mantener consistencia en catedra_docentes
+      if (prev.codigo !== codigo) {
+        await c.env.DB.prepare(
+          `UPDATE catedra_docentes SET rol_en_catedra = ? WHERE rol_en_catedra = ?`,
+        )
+          .bind(codigo, prev.codigo)
+          .run();
+      }
+
+      await writeAudit(c, {
+        accion: 'MODIFICACION_ROL_CATEDRA',
+        entidad: 'roles_catedra',
+        entidadId: id,
+        detalle: { codigoAnterior: prev.codigo, codigo, nombre: d.nombre, orden: d.orden, activo: d.activo },
+      });
+
+      return c.json({ ok: true, id, codigo });
+    },
+  );
+
+  app.delete(
+    '/api/roles-catedra/:id',
+    requireAnyPermission(['catedras:administrar', 'rbac:gestionar']),
+    async (c) => {
+      await ensureRolesCatedraTable(c.env.DB);
+      const id = Number.parseInt(c.req.param('id'), 10);
+      if (!Number.isInteger(id) || id <= 0) {
+        return c.json({ error: 'ID de rol inválido.' }, 400);
+      }
+      const existing = await c.env.DB.prepare(
+        `SELECT id, codigo, nombre FROM roles_catedra WHERE id = ? LIMIT 1`,
+      )
+        .bind(id)
+        .first<{ id: number; codigo: string; nombre: string }>();
+      if (!existing) return c.json({ error: 'Rol de cátedra no encontrado.' }, 404);
+
+      const used = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM catedra_docentes WHERE UPPER(rol_en_catedra) = UPPER(?)`,
+      )
+        .bind(existing.codigo)
+        .first<{ cnt: number }>();
+      if (Number(used?.cnt ?? 0) > 0) {
+        return c.json(
+          {
+            error: `No se puede eliminar el rol "${existing.nombre}" porque está asignado a ${used?.cnt} docente(s) en cátedras. Podés desactivarlo.`,
+          },
+          409,
+        );
+      }
+
+      await c.env.DB.prepare(`DELETE FROM roles_catedra WHERE id = ?`).bind(id).run();
+      await writeAudit(c, {
+        accion: 'BAJA_ROL_CATEDRA',
+        entidad: 'roles_catedra',
+        entidadId: id,
+        detalle: { codigo: existing.codigo, nombre: existing.nombre },
       });
       return c.json({ ok: true });
     },

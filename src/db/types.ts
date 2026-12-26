@@ -24,8 +24,12 @@ export type EstadoInscripcionCarrera =
 export type RolCatedra =
   | 'TITULAR'
   | 'PAREJA_PEDAGOGICA'
+  | 'INTERINO'
   | 'SUPLENTE'
-  | 'AYUDANTE';
+  | 'AYUDANTE'
+  | 'JTP'
+  | 'TUTOR'
+  | (string & {});
 
 export type TipoVentana = 'CURSADA' | 'FINAL' | 'INGRESO';
 
