@@ -50,6 +50,7 @@ export type PermisoCodigo =
   | 'calendario_academico:gestionar'
   | 'organigrama:editar'
   | 'asistente:usar'
+  | 'asistente:subir_imagenes'
   // Administración & Seguridad (4)
   | 'usuarios:gestionar'
   | 'catedras:administrar'
@@ -403,6 +404,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'read',
     esMutacion: false,
   },
+  {
+    codigo: 'asistente:subir_imagenes',
+    nombre: 'Subir imágenes al Asistente Gemini',
+    descripcion: 'Adjuntar imágenes (PNG/JPEG/WEBP) en el chat del Asistente Gemini para análisis multimodal.',
+    categoria: 'institucional',
+    riesgo: 'write',
+    esMutacion: false,
+  },
 
   // Administración & Seguridad
   {
@@ -463,6 +472,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'catedra_docs:gestionar',
     'actas_final:cargar',
     'asistente:usar',
+    'asistente:subir_imagenes',
   ],
   SECRETARIA: [
     'trayectoria:ver_todos',
@@ -492,6 +502,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'calendario_academico:gestionar',
     'organigrama:editar',
     'asistente:usar',
+    'asistente:subir_imagenes',
   ],
   ADMIN: ALL_PERMISO_CODIGOS,
   AUDITORIA: [

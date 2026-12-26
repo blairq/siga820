@@ -8,6 +8,7 @@ import {
   Users,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   BookOpen,
   FileCheck2,
   Database,
@@ -48,6 +49,7 @@ import { AdminView } from './views/AdminView';
 import { AuditoriaView } from './views/AuditoriaView';
 import { PortalGestionView } from './components/PortalGestionView';
 import { AdminSetupView } from './components/AdminSetupView';
+import { AdminAvanzadoView } from './components/AdminAvanzadoView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
@@ -111,6 +113,7 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
   }
   if (isAdmin) {
     add({ id: 'setup', label: 'Google Drive / Setup', icon: Wrench, group: 'admin' });
+    add({ id: 'avanzado', label: 'Avanzado / IA / Rate Limit', icon: SlidersHorizontal, group: 'admin' });
     add({ id: 'mcp', label: 'MCP / Antigravity', icon: Bot, group: 'admin' });
   }
   if (hasPermission(user, 'rbac:gestionar')) {
@@ -614,6 +617,8 @@ export function App() {
             />
           ) : activeSection === 'setup' ? (
             <AdminSetupView notify={notify} />
+          ) : activeSection === 'avanzado' ? (
+            <AdminAvanzadoView notify={notify} />
           ) : activeSection === 'mcp' ? (
             <McpTokensView notify={notify} />
           ) : activeSection === 'auditoria' ? (

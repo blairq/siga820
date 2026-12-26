@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { createNodeD1Database, type NodeD1Adapter } from '../../src/db/node-d1-adapter';
 import { seedDemoData } from '../../src/db/seed';
 import { createNodeSystemOps } from '../../src/server/system-ops';
 import { createApp } from '../../src/worker/app';
+import { resetRateLimitBuckets } from '../../src/worker/rate-limit';
 import {
   isEmailAllowed,
   signSessionToken,
@@ -32,6 +33,10 @@ describe('SIGA 820 API Integration Tests', () => {
   let adapter: NodeD1Adapter;
   let env: Env;
   const app = createApp();
+
+  beforeEach(() => {
+    resetRateLimitBuckets();
+  });
 
   async function api(
     method: string,
@@ -743,7 +748,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(33);
+      expect(body.permisos.length).toBe(34);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1878,10 +1883,97 @@ describe('SIGA 820 API Integration Tests', () => {
         cookie: adminCookie,
         body: { rolesExtra: [], overrides: [] },
       });
-      await api('PUT', '/api/admin/rbac/toggle', {
+      await api('PUT', `/api/admin/rbac/toggle`, {
         cookie: adminCookie,
         body: { rol: 'ESTUDIANTE', permiso: 'asistente:usar', habilitado: true },
       });
+
+      // 5. Permiso asistente:subir_imagenes: bloqueado por defecto a ESTUDIANTE (403) y habilitado en DOCENTE
+      const stEstImg = (await (await api('GET', '/api/asistente/status', { cookie: estCookie })).json()) as {
+        canUploadImages?: boolean;
+      };
+      expect(stEstImg.canUploadImages).toBe(false);
+      const stDocImg = (await (await api('GET', '/api/asistente/status', { cookie: docCookie })).json()) as {
+        canUploadImages?: boolean;
+      };
+      expect(stDocImg.canUploadImages).toBe(true);
+
+      env.GEMINI_API_KEY = 'AIzaSyTestDummyKeyForRbacImageCheck123';
+      const imgBlocked = await api('POST', '/api/asistente/chat', {
+        cookie: estCookie,
+        body: {
+          messages: [{ role: 'user', text: 'Analizá esta imagen' }],
+          attachments: [
+            {
+              mimeType: 'image/png',
+              dataBase64:
+                'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGO4o6ZGEmIY1TCqYfhqAAATqigQ9JeO5gAAAABJRU5ErkJggg==',
+              name: 'test.png',
+            },
+          ],
+        },
+      });
+      expect(imgBlocked.status).toBe(403);
+      env.GEMINI_API_KEY = undefined;
+    });
+
+    it('supports configurable API and assistant rate limiting via /api/admin/advanced/rate-limit', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      // Non-admin blocked
+      expect((await api('GET', '/api/admin/advanced/rate-limit', { cookie: estCookie })).status).toBe(403);
+
+      // Admin reads default config
+      const getRes = await api('GET', '/api/admin/advanced/rate-limit', { cookie: adminCookie });
+      expect(getRes.status).toBe(200);
+      const getJson = (await getRes.json()) as {
+        config: { enabled: boolean; apiMaxRequests: number; asistenteMaxRequests: number };
+      };
+      expect(getJson.config.enabled).toBe(true);
+
+      // Admin updates rate limit to a strict value (asistenteMaxRequests = 1) and resets buckets
+      const putRes = await api('PUT', '/api/admin/advanced/rate-limit', {
+        cookie: adminCookie,
+        body: {
+          enabled: true,
+          windowSeconds: 60,
+          apiMaxRequests: 240,
+          authMaxRequests: 40,
+          asistenteMaxRequests: 1,
+          asistenteDailyLimitPerUser: 80,
+        },
+      });
+      expect(putRes.status).toBe(200);
+      await api('POST', '/api/admin/advanced/rate-limit/reset', { cookie: adminCookie });
+
+      // First request passes middleware (returns 400 because no GEMINI_API_KEY in test env)
+      const r1 = await api('POST', '/api/asistente/chat', {
+        cookie: estCookie,
+        body: { messages: [{ role: 'user', text: 'Hola 1' }] },
+      });
+      expect(r1.status).toBe(400);
+
+      // Second request in same window is rejected with 429 Too Many Requests
+      const r2 = await api('POST', '/api/asistente/chat', {
+        cookie: estCookie,
+        body: { messages: [{ role: 'user', text: 'Hola 2' }] },
+      });
+      expect(r2.status).toBe(429);
+
+      // Restore defaults
+      await api('PUT', '/api/admin/advanced/rate-limit', {
+        cookie: adminCookie,
+        body: {
+          enabled: true,
+          windowSeconds: 60,
+          apiMaxRequests: 240,
+          authMaxRequests: 40,
+          asistenteMaxRequests: 15,
+          asistenteDailyLimitPerUser: 80,
+        },
+      });
+      await api('POST', '/api/admin/advanced/rate-limit/reset', { cookie: adminCookie });
     });
   });
 });

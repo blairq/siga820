@@ -24,6 +24,7 @@ import {
   listAllowedMcpToolsForUser,
   searchMcpToolsForUser,
 } from './mcp-routes';
+import { checkAsistenteDailyQuota } from './rate-limit';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
 
@@ -572,6 +573,12 @@ export const AVAILABLE_GEMINI_MODELS = [
   },
 ] as const;
 
+const imageAttachmentSchema = z.object({
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  dataBase64: z.string().min(16).max(5_600_000), // ~4 MB binarios máx
+  name: z.string().trim().max(120).optional(),
+});
+
 const chatRequestSchema = z.object({
   conversacionId: z.coerce.number().int().positive().optional(),
   messages: z
@@ -583,9 +590,119 @@ const chatRequestSchema = z.object({
     )
     .min(1)
     .max(24),
+  attachments: z.array(imageAttachmentSchema).max(2).optional(),
   model: z.string().trim().max(80).optional(),
   currentRoute: z.string().trim().max(120).optional(),
 });
+
+function validateImageBase64Magic(mimeType: string, rawB64: string): { ok: boolean; error?: string } {
+  const clean = rawB64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/=]+$/.test(clean)) {
+    return { ok: false, error: 'Imagen en formato base64 inválido.' };
+  }
+  const approxBytes = Math.floor((clean.length * 3) / 4);
+  if (approxBytes > 4 * 1024 * 1024) {
+    return { ok: false, error: 'La imagen supera el límite máximo de 4 MB.' };
+  }
+  try {
+    const head = atob(clean.slice(0, 24));
+    const b = Array.from(head, (ch) => ch.charCodeAt(0));
+    if (mimeType === 'image/png' && !(b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)) {
+      return { ok: false, error: 'El archivo no tiene firma binaria PNG válida.' };
+    }
+    if (mimeType === 'image/jpeg' && !(b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)) {
+      return { ok: false, error: 'El archivo no tiene firma binaria JPEG válida.' };
+    }
+    if (
+      mimeType === 'image/webp' &&
+      !(b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50)
+    ) {
+      return { ok: false, error: 'El archivo no tiene firma binaria WEBP válida.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'No se pudo decodificar la imagen adjunta.' };
+  }
+}
+
+function buildAccessibleRoutesHint(roles: string[], permisos: ReadonlySet<string>): string {
+  const has = (p: string) => permisos.has(p);
+  const routes: Array<{ ruta: string; nombre: string }> = [
+    { ruta: '/organigrama', nombre: 'Organigrama Institucional' },
+  ];
+  if (has('trayectoria:ver_propia')) {
+    routes.push(
+      { ruta: '/mapa', nombre: 'Mi Mapa de Correlatividades y Trayectoria' },
+      { ruta: '/inscripciones', nombre: 'Inscripción a Cursadas y Finales' },
+      { ruta: '/calendario', nombre: 'Mi Calendario Unificado' },
+      { ruta: '/documentacion', nombre: 'Documentación Institucional y de Cátedra' },
+      { ruta: '/legajo', nombre: 'Mi Legajo Digital (Subir DNI, Título, Certificado)' },
+      { ruta: '/constancia', nombre: 'Emitir Constancia de Materias Aprobadas' },
+    );
+  }
+  if (has('catedras:ver') || roles.includes('DOCENTE')) {
+    routes.push(
+      { ruta: '/mis-catedras', nombre: 'Mis Cátedras, Alumnos y Carga de Notas' },
+      { ruta: '/privacidad', nombre: 'Mi Perfil y Privacidad Docente' },
+    );
+  }
+  if (has('estudiantes:gestionar') || has('trayectoria:ver_todos')) {
+    routes.push({ ruta: '/estudiantes', nombre: 'Bedelía y Padrón de Estudiantes' });
+  }
+  if (has('documentos:validar') || has('documentos:ver_todos')) {
+    routes.push({ ruta: '/validar-pdfs', nombre: 'Validación de Documentos del Legajo' });
+  }
+  if (has('mesas:gestionar') || has('actas_final:cargar')) {
+    routes.push({ ruta: '/mesas', nombre: 'Mesas de Examen Final y Actas Escaneadas' });
+  }
+  if (has('planes:ver')) {
+    routes.push({ ruta: '/planes', nombre: 'Planes de Estudio DCI y Organigrama de Materias' });
+  }
+  if (has('catedras:administrar')) {
+    routes.push(
+      { ruta: '/catedras', nombre: 'ABM de Cátedras y Docentes' },
+      { ruta: '/catedras/calendario', nombre: 'Calendario Maestro y Conflictos de Aulas' },
+      { ruta: '/catedras/aulas', nombre: 'Aulas, Edificios y Vista 3D Voxel' },
+      { ruta: '/catedras/roles', nombre: 'Roles de Cátedra' },
+    );
+  }
+  if (has('programas:gestionar')) {
+    routes.push({ ruta: '/programas', nombre: 'Gestión de Programas de Materias' });
+  }
+  if (has('doc_institucional:gestionar')) {
+    routes.push({ ruta: '/doc_institucional', nombre: 'Gestión de Documentación Institucional' });
+  }
+  if (has('doc_academica:gestionar')) {
+    routes.push({ ruta: '/doc_academica', nombre: 'Gestión de Documentación Académica' });
+  }
+  if (has('calendario_academico:gestionar')) {
+    routes.push({ ruta: '/calendario_academico', nombre: 'Gestión del Calendario Académico' });
+  }
+  if (has('estadisticas:ver')) {
+    routes.push({ ruta: '/resumen', nombre: 'Resumen y Estadísticas Institucionales' });
+  }
+  if (has('usuarios:gestionar')) {
+    routes.push({ ruta: '/usuarios', nombre: 'Usuarios, Roles Múltiples y Permisos Individuales' });
+  }
+  if (has('rbac:gestionar')) {
+    routes.push({ ruta: '/rbac', nombre: 'Matriz de Permisos RBAC' });
+  }
+  if (has('sistema:seed_y_backup')) {
+    routes.push(
+      { ruta: '/seed', nombre: 'Carga de Seed Data e Importador Inteligente de Planillas' },
+      { ruta: '/backups', nombre: 'Respaldos y Backups' },
+    );
+  }
+  if (roles.includes('ADMIN')) {
+    routes.push(
+      { ruta: '/setup', nombre: 'Setup, Google Drive / FUSE y Logs' },
+      { ruta: '/avanzado', nombre: 'Avanzado (Asistente Gemini, Modelos y Rate Limit)' },
+      { ruta: '/mcp', nombre: 'Tokens MCP / Antigravity' },
+    );
+  }
+  const unique = Array.from(new Map(routes.map((r) => [r.ruta, r])).values());
+  return unique.map((r) => `- ${r.ruta} → ${r.nombre}`).join('\n');
+}
 
 async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
   await db
@@ -897,6 +1014,7 @@ export function registerAsistenteRoutes(
         userRoles: eff.roles,
         allowedActionsCount: allowedTools.length,
         canUseChat: eff.permisos.has('asistente:usar'),
+        canUploadImages: eff.permisos.has('asistente:subir_imagenes'),
         profileSummary: personalized.summaryBadges,
       });
     },
@@ -1057,6 +1175,38 @@ export function registerAsistenteRoutes(
     await ensureAsistenteTables(c.env.DB);
     const user = c.get('user')!;
     const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
+
+    // 1. Verificar permiso RBAC estricto si el usuario adjuntó imágenes
+    const attachments = parsed.data.attachments ?? [];
+    if (attachments.length > 0) {
+      if (!eff.permisos.has('asistente:subir_imagenes')) {
+        return c.json(
+          {
+            error:
+              'Tu cuenta no tiene permiso RBAC (asistente:subir_imagenes) para subir imágenes al asistente.',
+          },
+          403,
+        );
+      }
+      for (const att of attachments) {
+        const check = validateImageBase64Magic(att.mimeType, att.dataBase64);
+        if (!check.ok) {
+          return c.json({ error: check.error || 'Imagen adjunta inválida.' }, 400);
+        }
+      }
+    }
+
+    // 2. Verificar cuota diaria por usuario (protege el consumo de Gemini API)
+    const dailyQuota = await checkAsistenteDailyQuota(c.env.DB, user.userId);
+    if (!dailyQuota.allowed) {
+      return c.json(
+        {
+          error: `Alcanzaste el límite diario de ${dailyQuota.dailyLimit} consultas al Asistente Gemini. Se renueva mañana.`,
+        },
+        429,
+      );
+    }
+
     const allowedCount = listAllowedMcpToolsForUser(eff.roles, eff.permisos).length;
     const isReadOnly = eff.roles.length === 1 && eff.roles[0] === 'AUDITORIA';
 
@@ -1099,6 +1249,7 @@ export function registerAsistenteRoutes(
     }
 
     const personalized = await buildPersonalizedUserContext(c.env.DB, user, eff.roles);
+    const accessibleRoutes = buildAccessibleRoutesHint(eff.roles, eff.permisos);
 
     const systemPrompt = `Sos el Asistente Institucional personalizado de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina) asignado a ${user.nombre}.
 Pantalla actual del usuario: ${parsed.data.currentRoute || 'desconocida'}.
@@ -1106,10 +1257,17 @@ Acciones MCP habilitadas para este usuario: ${allowedCount}.${isReadOnly ? ' (PE
 
 ${personalized.contextBlock}
 
+=== PANTALLAS DE SIGA 820 ACCESIBLES PARA ESTE USUARIO ===
+${accessibleRoutes}
+
 Cómo comportarte como asistente personalizado de este usuario:
 - Ya conocés el perfil real de ${user.nombre} arriba (sus carreras, materias, horarios, estado de legajo, calificaciones, cátedras que dicta, mesas y/o cargos según corresponda). Usá esa información de inmediato para responder con precisión sin pedirle datos que ya tenés cargados.
 - Si el usuario pregunta por algo más detallado o actualizado (ej. buscar otro estudiante, ver correlatividades completas, cargar una nota, listar aulas, consultar programas o documentación de cátedra), llamá PRIMERO a "buscar_acciones_mcp" con palabras clave y luego a "ejecutar_accion_mcp" con el nombre exacto de la herramienta encontrada.
 - "buscar_acciones_mcp" SOLO te devolverá acciones para las que este usuario tiene permiso real.
+- CUADRO DE GUÍA INTERACTIVA CON LINKS: Cuando el usuario pida una guía, instructivo, "cómo hago para...", "dónde cargo..." o pasos para realizar una tarea en SIGA 820, además de tu explicación breve incluí al final un bloque exacto con este formato JSON usando SOLO rutas de la lista "PANTALLAS DE SIGA 820 ACCESIBLES" de arriba:
+\`\`\`siga-guia
+{"titulo":"Cómo hacer la tarea","pasos":[{"texto":"Descripción corta y clara del paso","ruta":"/ruta","label":"Ir a la pantalla"}]}
+\`\`\`
 - Antes de ejecutar acciones destructivas (eliminar/revocar), pedí confirmación breve al usuario salvo que ya lo haya pedido explícitamente.
 - Si una acción no aparece en "buscar_acciones_mcp", explicale amablemente que su rol/permisos actuales no incluyen esa operación.
 - Respondé siempre en español rioplatense claro, conciso y práctico.`;
@@ -1157,14 +1315,25 @@ Cómo comportarte como asistente personalizado de este usuario:
 
     type GeminiPart =
       | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
       | { functionCall: { name: string; args?: Record<string, unknown> } }
       | { functionResponse: { name: string; response: Record<string, unknown> } };
     type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
 
-    const contents: GeminiContent[] = parsed.data.messages.map((m) => ({
-      role: m.role,
-      parts: [{ text: m.text }],
-    }));
+    const contents: GeminiContent[] = parsed.data.messages.map((m, idx) => {
+      const parts: GeminiPart[] = [{ text: m.text }];
+      if (idx === parsed.data.messages.length - 1 && m.role === 'user' && attachments.length > 0) {
+        for (const att of attachments) {
+          parts.push({
+            inlineData: {
+              mimeType: att.mimeType,
+              data: att.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, ''),
+            },
+          });
+        }
+      }
+      return { role: m.role, parts };
+    });
 
     const trace: Array<{ tool: string; summary: string; ok: boolean }> = [];
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;

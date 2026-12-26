@@ -19,7 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { apiFetch, formatBytes } from '../lib/api';
-import { AdminGeminiPanel } from './AdminGeminiPanel';
+import { navigateHash } from '../lib/hash-router';
 
 interface GoogleDriveStatus {
   configuredOAuth: boolean;
@@ -732,8 +732,25 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
         </div>
       )}
 
-      {/* Panel completo de Asistente Gemini: Token, Modelos Free Tier, Uso y Suite de Tests */}
-      <AdminGeminiPanel notify={notify} />
+      {/* Acceso directo a la pestaña Avanzado (Gemini, Modelos y Rate Limiting) */}
+      <div className="siga-card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <p className="font-display text-sm font-bold">
+            ¿Buscás el Asistente Gemini, modelos gratuitos o Rate Limiting del API?
+          </p>
+          <p className="text-xs text-[var(--text-muted)]">
+            Todas esas opciones se unificaron en la pestaña <strong>Avanzado</strong> (
+            <code className="font-mono">#/avanzado</code>).
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigateHash('/avanzado')}
+          className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-[#0D9488]"
+        >
+          Ir a Avanzado →
+        </button>
+      </div>
     </div>
   );
 }

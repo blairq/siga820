@@ -51,6 +51,7 @@ import { registerMesasActasRoutes } from './mesas-actas-routes';
 import { registerOrganigramaRoutes } from './organigrama-routes';
 import { registerResumableUploadRoutes } from './upload-routes';
 import { registerAsistenteRoutes } from './asistente-routes';
+import { rateLimitMiddleware, registerRateLimitRoutes } from './rate-limit';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -768,8 +769,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
     }),
   );
 
-  // Cargar sesión HMAC si existe cookie y bloquear mutaciones de AUDITORIA globalmente
+  // Cargar sesión HMAC si existe cookie, aplicar Rate Limiting y bloquear mutaciones de AUDITORIA
   app.use('/api/*', sessionMiddleware);
+  app.use('/api/*', rateLimitMiddleware);
   app.use('/api/*', rejectAuditoriaMutations);
 
   // Manejador global de errores
@@ -4848,6 +4850,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   registerOrganigramaRoutes(app);
   registerResumableUploadRoutes(app);
   registerAsistenteRoutes(app);
+  registerRateLimitRoutes(app);
 
   return app;
 }

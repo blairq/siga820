@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowRight,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ExternalLink,
   History,
+  ImagePlus,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -16,7 +19,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { apiFetch, AuthUser, ROL_LABELS } from '../lib/api';
+import { apiFetch, AuthUser, hasPermission, ROL_LABELS } from '../lib/api';
 import { navigateHash } from '../lib/hash-router';
 
 interface GeminiModelOption {
@@ -31,7 +34,51 @@ interface AsistenteStatus {
   availableModels: GeminiModelOption[];
   canConfigureInUi: boolean;
   allowedActionsCount: number;
+  canUploadImages?: boolean;
   profileSummary?: string[];
+}
+
+interface ImageAttachment {
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  dataBase64: string;
+  previewUrl: string;
+}
+
+interface InteractiveGuide {
+  titulo: string;
+  pasos: Array<{ texto: string; ruta?: string; label?: string }>;
+}
+
+function extractGuidesFromReply(raw: string): { cleanText: string; guides: InteractiveGuide[] } {
+  const guides: InteractiveGuide[] = [];
+  const cleanText = raw
+    .replace(/```siga-guia\s*([\s\S]*?)```/gi, (_match, jsonBody: string) => {
+      try {
+        const parsed = JSON.parse(jsonBody.trim()) as Partial<InteractiveGuide>;
+        if (parsed && Array.isArray(parsed.pasos) && parsed.pasos.length > 0) {
+          guides.push({
+            titulo: String(parsed.titulo || 'Guía paso a paso'),
+            pasos: parsed.pasos
+              .filter((p) => p && typeof p.texto === 'string' && p.texto.trim())
+              .map((p) => ({
+                texto: String(p.texto).trim(),
+                ruta:
+                  typeof p.ruta === 'string' && p.ruta.trim().startsWith('/')
+                    ? p.ruta.trim()
+                    : undefined,
+                label: typeof p.label === 'string' && p.label.trim() ? p.label.trim() : undefined,
+              })),
+          });
+          return '';
+        }
+      } catch {
+        // Si el JSON vino mal formado, dejamos el texto intacto
+      }
+      return _match;
+    })
+    .trim();
+  return { cleanText, guides };
 }
 
 interface ChatTraceItem {
@@ -86,9 +133,13 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const canUploadImages =
+    hasPermission(user, 'asistente:subir_imagenes') && status?.canUploadImages !== false;
 
   const loadConversaciones = async () => {
     setLoadingHistory(true);
@@ -194,14 +245,53 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
         ? ['Listá mis cátedras activas', '¿Qué aulas hay en el edificio?', '¿Quién está en el organigrama?']
         : ['Mostrame el estado general de SIGA 820', '¿Qué aulas hay registradas por piso?', 'Listá las mesas de final abiertas'];
 
+  const handlePickImage = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setErrorMsg(null);
+    const allowed = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const next: ImageAttachment[] = [...attachments];
+    for (const file of Array.from(files)) {
+      if (next.length >= 2) break;
+      if (!allowed.has(file.type)) {
+        setErrorMsg('Solo se permiten imágenes PNG, JPEG o WEBP.');
+        continue;
+      }
+      if (file.size > 4 * 1024 * 1024) {
+        setErrorMsg(`La imagen "${file.name}" supera el máximo de 4 MB.`);
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen'));
+        reader.readAsDataURL(file);
+      });
+      next.push({
+        name: file.name,
+        mimeType: file.type as ImageAttachment['mimeType'],
+        dataBase64: dataUrl.replace(/^data:[^;]+;base64,/, ''),
+        previewUrl: dataUrl,
+      });
+    }
+    setAttachments(next);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const sendMessage = async (textToSend?: string) => {
     const text = (textToSend ?? input).trim();
-    if (!text || sending) return;
+    if ((!text && attachments.length === 0) || sending) return;
+    const effectiveText = text || 'Analizá esta imagen adjunta.';
+    const currentAttachments = [...attachments];
     setErrorMsg(null);
-    const userMsg: ChatMsg = { id: Date.now(), role: 'user', text };
+    const displayMsg =
+      currentAttachments.length > 0
+        ? `${effectiveText}\n[Imagen adjunta: ${currentAttachments.map((a) => a.name).join(', ')}]`
+        : effectiveText;
+    const userMsg: ChatMsg = { id: Date.now(), role: 'user', text: displayMsg };
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
+    setAttachments([]);
     setSending(true);
 
     try {
@@ -216,6 +306,14 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
         body: JSON.stringify({
           conversacionId: conversacionId ?? undefined,
           messages: nextHistory.slice(-16).map((m) => ({ role: m.role, text: m.text })),
+          attachments:
+            currentAttachments.length > 0
+              ? currentAttachments.map((a) => ({
+                  mimeType: a.mimeType,
+                  dataBase64: a.dataBase64,
+                  name: a.name,
+                }))
+              : undefined,
           model: selectedModel,
           currentRoute,
         }),
@@ -486,20 +584,60 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
                 </div>
               </div>
             ) : (
-              messages.map((m) => (
+              messages.map((m) => {
+                const parsed =
+                  m.role === 'model'
+                    ? extractGuidesFromReply(m.text)
+                    : { cleanText: m.text, guides: [] };
+                return (
                 <div
                   key={m.id}
                   className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
                 >
-                  <div
-                    className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                      m.role === 'user'
-                        ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
-                        : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'
-                    }`}
-                  >
-                    {m.text}
-                  </div>
+                  {parsed.cleanText && (
+                    <div
+                      className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                        m.role === 'user'
+                          ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                          : 'border border-[var(--border)] bg-[var(--bg)] text-[var(--text)]'
+                      }`}
+                    >
+                      {parsed.cleanText}
+                    </div>
+                  )}
+                  {parsed.guides.map((g, gIdx) => (
+                    <div
+                      key={gIdx}
+                      className="mt-1.5 w-full max-w-[94%] rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/55 p-3 text-xs"
+                    >
+                      <p className="flex items-center gap-1.5 font-display text-xs font-bold text-[#0F2744] dark:text-teal-200">
+                        <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                        {g.titulo}
+                      </p>
+                      <ol className="mt-2 space-y-2">
+                        {g.pasos.map((p, pIdx) => (
+                          <li key={pIdx} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+                            <p className="text-xs text-[var(--text)]">
+                              <span className="mr-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#0F2744] text-[10px] font-bold text-white dark:bg-[#0D9488]">
+                                {pIdx + 1}
+                              </span>
+                              {p.texto}
+                            </p>
+                            {p.ruta && (
+                              <button
+                                type="button"
+                                onClick={() => navigateHash(p.ruta!)}
+                                className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-bold text-white transition hover:opacity-90 dark:bg-[#0D9488]"
+                              >
+                                <span>{p.label || `Abrir ${p.ruta}`}</span>
+                                <ArrowRight className="h-3 w-3" />
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ))}
                   {m.trace && m.trace.length > 0 && (
                     <div className="mt-1 flex max-w-[90%] flex-wrap gap-1">
                       {m.trace.map((t, idx) => (
@@ -525,7 +663,8 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
                     </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
 
             {sending && (
@@ -546,30 +685,83 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
 
           {/* Input */}
           {!showHistory && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage();
-            }}
-            className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] p-3"
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={sending}
-              placeholder="Preguntá o pedí una acción en SIGA 820..."
-              className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs focus:border-[var(--accent)] focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={sending || !input.trim()}
-              aria-label="Enviar mensaje"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F2744] text-white hover:opacity-90 disabled:opacity-40 dark:bg-[#0D9488]"
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3">
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={idx}
+                    className="relative flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-1 pr-6"
+                  >
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="h-8 w-8 rounded object-cover"
+                    />
+                    <span className="max-w-[110px] truncate text-[11px] font-semibold">
+                      {att.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Quitar imagen"
+                      className="absolute right-1 top-1 rounded p-0.5 text-[var(--text-muted)] hover:text-rose-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendMessage();
+              }}
+              className="flex items-center gap-2"
             >
-              <Send className="h-4 w-4" />
-            </button>
-          </form>
+              {canUploadImages && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => void handlePickImage(e.target.files)}
+                  />
+                  <button
+                    type="button"
+                    disabled={sending || attachments.length >= 2}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Adjuntar imagen (PNG/JPEG/WEBP, máx. 4 MB)"
+                    aria-label="Adjuntar imagen"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                  >
+                    <ImagePlus className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={sending}
+                placeholder="Preguntá o pedí una guía paso a paso..."
+                className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs focus:border-[var(--accent)] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={sending || (!input.trim() && attachments.length === 0)}
+                aria-label="Enviar mensaje"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0F2744] text-white hover:opacity-90 disabled:opacity-40 dark:bg-[#0D9488]"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </form>
+          </div>
           )}
         </div>
       )}
