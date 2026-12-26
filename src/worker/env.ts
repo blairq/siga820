@@ -47,6 +47,7 @@ export interface SystemOpsAdapter {
   }>;
   cleanupTempFiles(): Promise<{ removedFiles: number; freedBytes: number }>;
   saveGoogleOAuthCredentials?(clientId: string, clientSecret: string): Promise<{ ok: boolean }>;
+  saveGeminiApiKey?(apiKey: string): Promise<{ ok: boolean }>;
   writeSystemLog(level: 'info' | 'warn' | 'error', event: string, details?: Record<string, unknown>): void;
   readSystemLogs(limit?: number): Promise<SystemLogEntry[]>;
 }
@@ -64,6 +65,8 @@ export interface Env {
   LOCAL_ADMIN_PASSWORD?: string;
   LOCAL_ADMIN_PASSWORD_HASH?: string;
   MCP_BOOTSTRAP_TOKEN?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
   APP_NAME?: string;
   INSTITUTION_NAME?: string;
   INSTITUTION_CITY?: string;

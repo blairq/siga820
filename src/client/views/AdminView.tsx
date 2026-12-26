@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Users,
   BookMarked,
@@ -11,6 +11,7 @@ import {
   FileJson,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Plus,
   Edit3,
@@ -21,6 +22,8 @@ import { apiFetch, formatBytes, PlanResumen, ROL_LABELS, RolUsuario } from '../l
 import { RbacMatrixView } from '../components/RbacMatrixView';
 import { PlanesAbmView } from '../components/PlanesAbmView';
 import { RBAC_PERMISOS } from '../../domain/rbac';
+
+const GeminiImportadorView = lazy(() => import('../components/GeminiImportadorView'));
 
 interface UsuarioRow {
   id: number;
@@ -116,8 +119,9 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
   const [usuarios, setUsuarios] = useState<UsuarioRow[]>([]);
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('');
-  const [, setPlanesVigentes] = useState<PlanResumen[]>([]);
+  const [planesVigentes, setPlanesVigentes] = useState<PlanResumen[]>([]);
   const [, setPlanesHistoricos] = useState<PlanResumen[]>([]);
+  const [seedSubTab, setSeedSubTab] = useState<'gemini' | 'json'>('gemini');
   const [loading, setLoading] = useState(false);
 
   // ABM Usuario modal
@@ -385,9 +389,47 @@ export function AdminView({ activeSection, currentUserId, notify }: Props) {
       {/* === PESTAÑA: SEGURIDAD RBAC (MATRIZ ROL × PERMISO) === */}
       {activeSection === 'rbac' && <RbacMatrixView notify={notify} />}
 
-      {/* === PESTAÑA: CARGA MANUAL DE SEED DATA (GITIGNORED → PRODUCCIÓN) === */}
+      {/* === PESTAÑA: CARGA DE DATOS (IMPORTADOR GEMINI EXCEL/CSV + SEED JSON) === */}
       {activeSection === 'seed' && (
         <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSeedSubTab('gemini')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                seedSubTab === 'gemini'
+                  ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+              }`}
+            >
+              <Sparkles className="h-4 w-4" /> Importador Inteligente Gemini (.xlsx / .csv / Texto)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSeedSubTab('json')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                seedSubTab === 'json'
+                  ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                  : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+              }`}
+            >
+              <FileJson className="h-4 w-4" /> Carga Manual Seed JSON
+            </button>
+          </div>
+
+          {seedSubTab === 'gemini' ? (
+            <Suspense
+              fallback={
+                <div className="siga-card flex items-center justify-center py-16 text-xs text-[var(--text-muted)]">
+                  <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+                  Cargando Importador Gemini...
+                </div>
+              }
+            >
+              <GeminiImportadorView planes={planesVigentes} notify={notify} />
+            </Suspense>
+          ) : (
+            <div className="space-y-6">
           <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0F2744] p-6 text-white shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="max-w-2xl">
@@ -613,6 +655,8 @@ make seed-from-zip
 #    → data/reporte-errores.csv     (para revisar anomalías con Secretaría)`}
             </pre>
           </div>
+            </div>
+          )}
         </div>
       )}
 

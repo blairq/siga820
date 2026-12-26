@@ -50,6 +50,7 @@ import { registerMcpRoutes } from './mcp-routes';
 import { registerMesasActasRoutes } from './mesas-actas-routes';
 import { registerOrganigramaRoutes } from './organigrama-routes';
 import { registerResumableUploadRoutes } from './upload-routes';
+import { registerAsistenteRoutes } from './asistente-routes';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
 
@@ -4844,6 +4845,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   registerMesasActasRoutes(app);
   registerOrganigramaRoutes(app);
   registerResumableUploadRoutes(app);
+  registerAsistenteRoutes(app);
 
   return app;
 }

@@ -405,10 +405,10 @@ function buildSearchableViews(user: AuthUser): SearchableView[] {
     add({
       id: 'setup',
       path: '/setup',
-      title: 'Google Drive / Setup',
-      subtitle: 'Configuración inicial, OAuth de Google Drive y diagnóstico del sistema',
+      title: 'Google Drive / Setup / Gemini API',
+      subtitle: 'Configuración inicial, OAuth de Google Drive, GEMINI_API_KEY y diagnóstico',
       category: 'Administración',
-      keywords: 'setup configuracion google drive oauth instalacion carpeta home sistema',
+      keywords: 'setup configuracion google drive oauth instalacion carpeta home sistema gemini api key ia',
       icon: Wrench,
     });
     add({
@@ -426,10 +426,10 @@ function buildSearchableViews(user: AuthUser): SearchableView[] {
     add({
       id: 'seed',
       path: '/seed',
-      title: 'Carga Seed Data',
-      subtitle: 'Importación idempotente de datos reales (JSON / Excel) con validación previa',
+      title: 'Importador Gemini & Seed Data',
+      subtitle: 'Subir planillas Excel (.xlsx), CSV o texto con Gemini IA + validación Dry-Run',
       category: 'Administración',
-      keywords: 'seed data importar excel json migracion carga masiva estudiantes',
+      keywords: 'seed data importar excel xlsx csv planilla notas gemini ia asistente carga masiva estudiantes',
       icon: Database,
     });
     add({

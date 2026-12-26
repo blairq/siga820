@@ -106,6 +106,9 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
 
   // Opciones avanzadas (FUSE manual) colapsadas por defecto
   const [showAdvancedFuse, setShowAdvancedFuse] = useState(false);
+  const [geminiConfigured, setGeminiConfigured] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [savingGemini, setSavingGemini] = useState(false);
   const [fusePathInput, setFusePathInput] = useState('');
   const [busyFuse, setBusyFuse] = useState(false);
 
@@ -118,6 +121,9 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
         apiFetch<{ logs: SystemLogEntry[] }>('/api/admin/setup/logs?limit=50'),
       ]);
       setStatus(st);
+      apiFetch<{ configured: boolean }>('/api/asistente/status')
+        .then((r) => setGeminiConfigured(Boolean(r.configured)))
+        .catch(() => {});
       setDrives(dr.drives);
       setLogs(lg.logs);
       if (st.fuse.configuredPath) {
@@ -730,6 +736,70 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
           )}
         </div>
       )}
+
+      {/* Tarjeta Asistente Gemini API Key (para Importador de Planillas Excel/CSV) */}
+      <div className="siga-card space-y-3 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-bold">
+              Asistente Gemini — Importador Inteligente de Planillas (.xlsx / .csv)
+            </h3>
+            <p className="text-xs text-[var(--text-muted)]">
+              Obtené una API Key gratuita en Google AI Studio y pegala acá para habilitar la carga inteligente con Gemini en{' '}
+              <code className="font-mono">#/seed</code>.
+            </p>
+          </div>
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-[var(--accent)] hover:border-[var(--accent)]"
+          >
+            Obtener API Key gratis <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!geminiKeyInput.trim()) return;
+            setSavingGemini(true);
+            try {
+              await apiFetch('/api/admin/setup/gemini-key', {
+                method: 'POST',
+                body: JSON.stringify({ apiKey: geminiKeyInput.trim() }),
+              });
+              setGeminiConfigured(true);
+              setGeminiKeyInput('');
+              notify('GEMINI_API_KEY guardada en .dev.vars. Asistente Gemini activo.', 'success');
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'Error guardando GEMINI_API_KEY', 'error');
+            } finally {
+              setSavingGemini(false);
+            }
+          }}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input
+            type="password"
+            value={geminiKeyInput}
+            onChange={(e) => setGeminiKeyInput(e.target.value)}
+            placeholder={
+              geminiConfigured
+                ? 'GEMINI_API_KEY ya configurada (pegá otra para reemplazar)'
+                : 'AIzaSy...'
+            }
+            className="min-w-[240px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-xs"
+          />
+          <button
+            type="submit"
+            disabled={savingGemini || geminiKeyInput.trim().length < 10}
+            className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white disabled:opacity-45 dark:bg-[#0D9488]"
+          >
+            {savingGemini ? 'Guardando...' : geminiConfigured ? 'Actualizar clave' : 'Guardar GEMINI_API_KEY'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

@@ -236,6 +236,7 @@ async function main() {
   let currentGoogleClientId = process.env.GOOGLE_CLIENT_ID ?? localVars.GOOGLE_CLIENT_ID;
   let currentGoogleClientSecret =
     process.env.GOOGLE_CLIENT_SECRET ?? localVars.GOOGLE_CLIENT_SECRET;
+  let currentGeminiApiKey = process.env.GEMINI_API_KEY ?? localVars.GEMINI_API_KEY;
 
   const systemOps = createNodeSystemOps({
     rootDir: ROOT_DIR,
@@ -249,6 +250,9 @@ async function main() {
     onGoogleOAuthUpdated: (cid, csec) => {
       currentGoogleClientId = cid;
       currentGoogleClientSecret = csec;
+    },
+    onGeminiApiKeyUpdated: (key) => {
+      currentGeminiApiKey = key;
     },
   });
 
@@ -306,6 +310,10 @@ async function main() {
     get GOOGLE_CLIENT_SECRET() {
       return currentGoogleClientSecret;
     },
+    get GEMINI_API_KEY() {
+      return currentGeminiApiKey;
+    },
+    GEMINI_MODEL: process.env.GEMINI_MODEL ?? localVars.GEMINI_MODEL,
     GOOGLE_REDIRECT_URI: process.env.GOOGLE_REDIRECT_URI ?? localVars.GOOGLE_REDIRECT_URI,
     LOCAL_ADMIN_EMAIL: process.env.LOCAL_ADMIN_EMAIL ?? localVars.LOCAL_ADMIN_EMAIL,
     LOCAL_ADMIN_PASSWORD: process.env.LOCAL_ADMIN_PASSWORD ?? localVars.LOCAL_ADMIN_PASSWORD,
