@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
+  ChevronLeft,
   ExternalLink,
+  History,
+  MessageSquare,
+  Plus,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -43,20 +47,70 @@ interface ChatMsg {
   modelUsed?: string;
 }
 
+interface ConvSummary {
+  id: number;
+  titulo: string;
+  modelo: string;
+  createdAt: string;
+  updatedAt: string;
+  mensajesCount: number;
+}
+
 interface Props {
   user: AuthUser;
   currentRoute: string;
+}
+
+function formatConvDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString('es-AR', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso.slice(0, 16);
+  }
 }
 
 export function GeminiChatWidget({ user, currentRoute }: Props) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<AsistenteStatus | null>(null);
   const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash');
+  const [conversacionId, setConversacionId] = useState<number | null>(null);
+  const [conversaciones, setConversaciones] = useState<ConvSummary[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const loadConversaciones = async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await apiFetch<{ conversaciones: ConvSummary[] }>(
+        '/api/asistente/conversaciones',
+      );
+      setConversaciones(res.conversaciones ?? []);
+    } catch {
+      // Silencioso si no hay conversaciones aún
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  // Al cambiar de usuario (ej. switch demo), reiniciar la conversación en pantalla
+  useEffect(() => {
+    setConversacionId(null);
+    setMessages([]);
+    setConversaciones([]);
+    setShowHistory(false);
+    setErrorMsg(null);
+  }, [user.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,13 +120,54 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
         setSelectedModel((prev) => prev || st.model || 'gemini-2.5-flash');
       })
       .catch(() => {});
+    void loadConversaciones();
   }, [open, user.id]);
 
   useEffect(() => {
-    if (open) {
+    if (open && !showHistory) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, sending, open]);
+  }, [messages, sending, open, showHistory]);
+
+  const startNewConversation = () => {
+    setConversacionId(null);
+    setMessages([]);
+    setErrorMsg(null);
+    setShowHistory(false);
+  };
+
+  const openConversation = async (id: number) => {
+    setLoadingHistory(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<{
+        conversacion: { id: number; titulo: string; modelo: string };
+        mensajes: ChatMsg[];
+      }>(`/api/asistente/conversaciones/${id}`);
+      setConversacionId(res.conversacion.id);
+      setSelectedModel(res.conversacion.modelo || selectedModel);
+      setMessages(res.mensajes ?? []);
+      setShowHistory(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo cargar la conversación');
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const deleteConversation = async (id: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await apiFetch(`/api/asistente/conversaciones/${id}`, { method: 'DELETE' });
+      setConversaciones((prev) => prev.filter((c) => c.id !== id));
+      if (conversacionId === id) {
+        setConversacionId(null);
+        setMessages([]);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No se pudo eliminar la conversación');
+    }
+  };
 
   const suggestions =
     user.rol === 'ESTUDIANTE'
@@ -94,17 +189,22 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
     try {
       const res = await apiFetch<{
         ok: boolean;
+        conversacionId?: number | null;
         model: string;
         reply: string;
         trace?: ChatTraceItem[];
       }>('/api/asistente/chat', {
         method: 'POST',
         body: JSON.stringify({
+          conversacionId: conversacionId ?? undefined,
           messages: nextHistory.slice(-16).map((m) => ({ role: m.role, text: m.text })),
           model: selectedModel,
           currentRoute,
         }),
       });
+      if (res.conversacionId) {
+        setConversacionId(res.conversacionId);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -115,6 +215,7 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
           modelUsed: res.model,
         },
       ]);
+      void loadConversaciones();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error consultando al asistente Gemini');
     } finally {
@@ -155,20 +256,38 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
                 </span>
               </p>
             </div>
-            <div className="flex items-center gap-1">
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMessages([]);
-                    setErrorMsg(null);
-                  }}
-                  title="Limpiar conversación"
-                  className="rounded-lg p-1.5 text-white/75 hover:bg-white/10 hover:text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              )}
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showHistory;
+                  setShowHistory(next);
+                  if (next) void loadConversaciones();
+                }}
+                title="Ver conversaciones anteriores"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  showHistory
+                    ? 'bg-teal-500/25 text-teal-100 ring-1 ring-teal-300/40'
+                    : 'text-white/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Conversaciones</span>
+                {conversaciones.length > 0 && (
+                  <span className="rounded-full bg-white/15 px-1.5 py-0.2 text-[10px]">
+                    {conversaciones.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={startNewConversation}
+                title="Nueva conversación"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Nueva</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -220,7 +339,89 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
             </div>
           )}
 
-          {/* Historial */}
+          {/* Historial de conversaciones o Chat activo */}
+          {showHistory ? (
+            <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-xs">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(false)}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent)] hover:underline"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Volver al chat
+                </button>
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-2.5 py-1 text-[11px] font-bold text-white hover:opacity-90 dark:bg-[#0D9488]"
+                >
+                  <Plus className="h-3 w-3" /> Nueva conversación
+                </button>
+              </div>
+
+              {loadingHistory ? (
+                <div className="flex items-center gap-2 py-6 text-xs text-[var(--text-muted)]">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                  Cargando conversaciones...
+                </div>
+              ) : conversaciones.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--bg)] p-6 text-center text-xs text-[var(--text-muted)]">
+                  <MessageSquare className="mx-auto mb-2 h-6 w-6 opacity-50" />
+                  <p className="font-semibold text-[var(--text)]">Todavía no tenés conversaciones guardadas</p>
+                  <p className="mt-1 text-[11px]">
+                    Cada chat que inicies con el asistente queda guardado acá para retomarlo cuando quieras.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {conversaciones.map((conv) => {
+                    const active = conv.id === conversacionId;
+                    return (
+                      <div
+                        key={conv.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => void openConversation(conv.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void openConversation(conv.id);
+                          }
+                        }}
+                        className={`group flex cursor-pointer items-start justify-between gap-2 rounded-xl border p-2.5 transition ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--accent)]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-[var(--text)]">
+                            {conv.titulo}
+                          </p>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                            <span>{formatConvDate(conv.updatedAt)}</span>
+                            <span>·</span>
+                            <span>{conv.mensajesCount} msg</span>
+                            <span>·</span>
+                            <span className="font-mono text-[11px]">{conv.modelo}</span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => void deleteConversation(conv.id, e)}
+                          title="Eliminar conversación"
+                          aria-label="Eliminar conversación"
+                          className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] opacity-70 hover:bg-rose-500/10 hover:text-rose-600 hover:opacity-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
             {messages.length === 0 ? (
               <div className="space-y-3 py-2">
@@ -301,8 +502,10 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
             )}
             <div ref={bottomRef} />
           </div>
+          )}
 
           {/* Input */}
+          {!showHistory && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -327,6 +530,7 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
               <Send className="h-4 w-4" />
             </button>
           </form>
+          )}
         </div>
       )}
     </>,

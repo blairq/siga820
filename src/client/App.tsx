@@ -741,7 +741,9 @@ export function App() {
         </div>
       )}
 
-      <GeminiChatWidget user={user} currentRoute={hashRoute.path} />
+      {hasPermission(user, 'asistente:usar') && (
+        <GeminiChatWidget user={user} currentRoute={hashRoute.path} />
+      )}
       <ToastStack toasts={toasts} />
     </div>
   );

@@ -92,6 +92,8 @@ const ALL_TABLES = [
   'edificios',
   'aulas',
   'roles_catedra',
+  'asistente_conversaciones',
+  'asistente_mensajes',
 ] as const;
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;

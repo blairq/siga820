@@ -9,9 +9,9 @@ import {
 } from '@/domain/rbac';
 
 describe('RBAC catalog & guardrails', () => {
-  it('defines 32 unique permissions across all 6 categories', () => {
-    expect(RBAC_PERMISOS).toHaveLength(32);
-    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(32);
+  it('defines 33 unique permissions across all 6 categories', () => {
+    expect(RBAC_PERMISOS).toHaveLength(33);
+    expect(new Set(ALL_PERMISO_CODIGOS).size).toBe(33);
   });
 
   it('builds a clean default matrix for all 5 roles', () => {
@@ -41,6 +41,8 @@ describe('RBAC catalog & guardrails', () => {
     expect(m.AUDITORIA['programas:gestionar']).toBe(false);
     expect(m.AUDITORIA['calendario_academico:gestionar']).toBe(false);
     expect(m.AUDITORIA['actas_final:cargar']).toBe(false);
+    expect(m.ESTUDIANTE['asistente:usar']).toBe(true);
+    expect(m.AUDITORIA['asistente:usar']).toBe(true);
   });
 
   it('enforces anti-lockout on ADMIN and read-only on AUDITORIA', () => {

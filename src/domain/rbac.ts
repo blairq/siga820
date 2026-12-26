@@ -40,7 +40,7 @@ export type PermisoCodigo =
   | 'documentos:subir'
   | 'documentos:ver_todos'
   | 'documentos:validar'
-  // Institucional (8)
+  // Institucional (9)
   | 'estudiantes:gestionar'
   | 'mesas:gestionar'
   | 'mesas:configurar_plazos'
@@ -49,6 +49,7 @@ export type PermisoCodigo =
   | 'doc_institucional:gestionar'
   | 'calendario_academico:gestionar'
   | 'organigrama:editar'
+  | 'asistente:usar'
   // Administración & Seguridad (4)
   | 'usuarios:gestionar'
   | 'catedras:administrar'
@@ -394,6 +395,14 @@ export const RBAC_PERMISOS: readonly PermisoDefinicion[] = [
     riesgo: 'write',
     esMutacion: true,
   },
+  {
+    codigo: 'asistente:usar',
+    nombre: 'Usar Asistente Gemini (Chat + MCP)',
+    descripcion: 'Acceder al chat del Asistente Gemini y guardar historial de conversaciones con los permisos propios.',
+    categoria: 'institucional',
+    riesgo: 'read',
+    esMutacion: false,
+  },
 
   // Administración & Seguridad
   {
@@ -444,6 +453,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'cursadas:inscribir',
     'finales:inscribir',
     'documentos:subir',
+    'asistente:usar',
   ],
   DOCENTE: [
     'planes:ver',
@@ -452,6 +462,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'calificaciones:cargar',
     'catedra_docs:gestionar',
     'actas_final:cargar',
+    'asistente:usar',
   ],
   SECRETARIA: [
     'trayectoria:ver_todos',
@@ -480,6 +491,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'doc_institucional:gestionar',
     'calendario_academico:gestionar',
     'organigrama:editar',
+    'asistente:usar',
   ],
   ADMIN: ALL_PERMISO_CODIGOS,
   AUDITORIA: [
@@ -491,6 +503,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Readonly<Record<RolRBAC, readonly Permiso
     'documentos:ver_todos',
     'estadisticas:ver',
     'auditoria:ver',
+    'asistente:usar',
   ],
 };
 

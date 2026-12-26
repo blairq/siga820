@@ -15,7 +15,7 @@ import { z } from 'zod';
 import {
   getEffectivePermissionsForUser,
   requireAnyPermission,
-  requireAuth,
+  requirePermission,
   requireRoles,
 } from './auth';
 import type { AppVars, Env } from './env';
@@ -46,6 +46,7 @@ export const AVAILABLE_GEMINI_MODELS = [
 ] as const;
 
 const chatRequestSchema = z.object({
+  conversacionId: z.coerce.number().int().positive().optional(),
   messages: z
     .array(
       z.object({
@@ -58,6 +59,44 @@ const chatRequestSchema = z.object({
   model: z.string().trim().max(80).optional(),
   currentRoute: z.string().trim().max(120).optional(),
 });
+
+async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS asistente_conversaciones (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+        titulo TEXT NOT NULL,
+        modelo TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_asist_conv_user ON asistente_conversaciones(usuario_id, updated_at DESC)`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS asistente_mensajes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversacion_id INTEGER NOT NULL REFERENCES asistente_conversaciones(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'model')),
+        text TEXT NOT NULL,
+        trace_json TEXT,
+        model TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
+  await db
+    .prepare(
+      `CREATE INDEX IF NOT EXISTS idx_asist_msg_conv ON asistente_mensajes(conversacion_id, id ASC)`,
+    )
+    .run();
+}
 
 const parsePlanillaSchema = z.object({
   mode: z.enum(['map', 'extract']).default('map'),
@@ -258,24 +297,161 @@ async function callGeminiJson(
 export function registerAsistenteRoutes(
   app: Hono<{ Bindings: Env; Variables: AppVars }>,
 ): void {
-  app.get('/api/asistente/status', requireAuth(), async (c) => {
+  app.get(
+    '/api/asistente/status',
+    requireAnyPermission(['asistente:usar', 'sistema:seed_y_backup']),
+    async (c) => {
+      const user = c.get('user')!;
+      const configured = Boolean(c.env.GEMINI_API_KEY?.trim());
+      const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
+      const allowedTools = listAllowedMcpToolsForUser(eff.roles, eff.permisos);
+      return c.json({
+        configured,
+        model: c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+        availableModels: AVAILABLE_GEMINI_MODELS,
+        canConfigureInUi: Boolean(c.env.SYSTEM_OPS?.saveGeminiApiKey),
+        userRoles: eff.roles,
+        allowedActionsCount: allowedTools.length,
+        canUseChat: eff.permisos.has('asistente:usar'),
+      });
+    },
+  );
+
+  // GET /api/asistente/conversaciones — Lista el historial del usuario autenticado
+  app.get('/api/asistente/conversaciones', requirePermission('asistente:usar'), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
     const user = c.get('user')!;
-    const configured = Boolean(c.env.GEMINI_API_KEY?.trim());
-    const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
-    const allowedTools = listAllowedMcpToolsForUser(eff.roles, eff.permisos);
+    const rows = await c.env.DB.prepare(
+      `SELECT c.id, c.titulo, c.modelo, c.created_at, c.updated_at,
+              COUNT(m.id) AS mensajes_count
+       FROM asistente_conversaciones c
+       LEFT JOIN asistente_mensajes m ON m.conversacion_id = c.id
+       WHERE c.usuario_id = ?
+       GROUP BY c.id
+       ORDER BY c.updated_at DESC, c.id DESC
+       LIMIT 50`,
+    )
+      .bind(user.userId)
+      .all<{
+        id: number;
+        titulo: string;
+        modelo: string;
+        created_at: string;
+        updated_at: string;
+        mensajes_count: number;
+      }>();
+
     return c.json({
-      configured,
-      model: c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
-      availableModels: AVAILABLE_GEMINI_MODELS,
-      canConfigureInUi: Boolean(c.env.SYSTEM_OPS?.saveGeminiApiKey),
-      userRoles: eff.roles,
-      allowedActionsCount: allowedTools.length,
+      conversaciones: (rows.results ?? []).map((r) => ({
+        id: r.id,
+        titulo: r.titulo,
+        modelo: r.modelo,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        mensajesCount: Number(r.mensajes_count ?? 0),
+      })),
     });
+  });
+
+  // GET /api/asistente/conversaciones/:id — Carga una conversación completa del usuario
+  app.get('/api/asistente/conversaciones/:id', requirePermission('asistente:usar'), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const user = c.get('user')!;
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: 'ID de conversación inválido.' }, 400);
+    }
+
+    const conv = await c.env.DB.prepare(
+      `SELECT id, titulo, modelo, created_at, updated_at
+       FROM asistente_conversaciones
+       WHERE id = ? AND usuario_id = ?`,
+    )
+      .bind(id, user.userId)
+      .first<{
+        id: number;
+        titulo: string;
+        modelo: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+    if (!conv) {
+      return c.json({ error: 'Conversación no encontrada.' }, 404);
+    }
+
+    const msgs = await c.env.DB.prepare(
+      `SELECT id, role, text, trace_json, model, created_at
+       FROM asistente_mensajes
+       WHERE conversacion_id = ?
+       ORDER BY id ASC`,
+    )
+      .bind(id)
+      .all<{
+        id: number;
+        role: 'user' | 'model';
+        text: string;
+        trace_json: string | null;
+        model: string | null;
+        created_at: string;
+      }>();
+
+    return c.json({
+      conversacion: {
+        id: conv.id,
+        titulo: conv.titulo,
+        modelo: conv.modelo,
+        createdAt: conv.created_at,
+        updatedAt: conv.updated_at,
+      },
+      mensajes: (msgs.results ?? []).map((m) => {
+        let trace: Array<{ tool: string; summary: string; ok: boolean }> = [];
+        if (m.trace_json) {
+          try {
+            trace = JSON.parse(m.trace_json);
+          } catch {
+            trace = [];
+          }
+        }
+        return {
+          id: m.id,
+          role: m.role,
+          text: m.text,
+          trace,
+          modelUsed: m.model ?? undefined,
+          createdAt: m.created_at,
+        };
+      }),
+    });
+  });
+
+  // DELETE /api/asistente/conversaciones/:id — Borra una conversación del usuario
+  app.delete('/api/asistente/conversaciones/:id', requirePermission('asistente:usar'), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const user = c.get('user')!;
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ error: 'ID de conversación inválido.' }, 400);
+    }
+    const existing = await c.env.DB.prepare(
+      `SELECT id FROM asistente_conversaciones WHERE id = ? AND usuario_id = ?`,
+    )
+      .bind(id, user.userId)
+      .first<{ id: number }>();
+    if (!existing) {
+      return c.json({ error: 'Conversación no encontrada.' }, 404);
+    }
+    await c.env.DB.prepare(`DELETE FROM asistente_mensajes WHERE conversacion_id = ?`)
+      .bind(id)
+      .run();
+    await c.env.DB.prepare(`DELETE FROM asistente_conversaciones WHERE id = ? AND usuario_id = ?`)
+      .bind(id, user.userId)
+      .run();
+    return c.json({ ok: true, id });
   });
 
   // POST /api/asistente/chat — Asistente conversacional con Tool Search sobre MCP
   // con los permisos EXACTOS del usuario autenticado (sin inflar el prompt con 38 tools).
-  app.post('/api/asistente/chat', requireAuth(), async (c) => {
+  app.post('/api/asistente/chat', requirePermission('asistente:usar'), async (c) => {
     const apiKey = c.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return c.json(
@@ -293,6 +469,7 @@ export function registerAsistenteRoutes(
       return c.json({ error: 'Mensaje de chat inválido.' }, 400);
     }
 
+    await ensureAsistenteTables(c.env.DB);
     const user = c.get('user')!;
     const eff = await getEffectivePermissionsForUser(c.env.DB, user.userId, user.rol);
     const allowedCount = listAllowedMcpToolsForUser(eff.roles, eff.permisos).length;
@@ -304,6 +481,38 @@ export function registerAsistenteRoutes(
       requestedModel && allowedModelIds.has(requestedModel)
         ? requestedModel
         : c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+
+    // Resolver o crear conversación persistente para el usuario
+    const lastUserMsg =
+      [...parsed.data.messages].reverse().find((m) => m.role === 'user')?.text ??
+      parsed.data.messages[parsed.data.messages.length - 1].text;
+    let conversacionId: number | null = null;
+    if (parsed.data.conversacionId) {
+      const own = await c.env.DB.prepare(
+        `SELECT id FROM asistente_conversaciones WHERE id = ? AND usuario_id = ?`,
+      )
+        .bind(parsed.data.conversacionId, user.userId)
+        .first<{ id: number }>();
+      if (own) conversacionId = own.id;
+    }
+    if (!conversacionId) {
+      const titulo =
+        lastUserMsg.replace(/\s+/g, ' ').trim().slice(0, 70) || 'Nueva conversación';
+      const ins = await c.env.DB.prepare(
+        `INSERT INTO asistente_conversaciones (usuario_id, titulo, modelo)
+         VALUES (?, ?, ?)`,
+      )
+        .bind(user.userId, titulo, model)
+        .run();
+      conversacionId = Number(ins.meta?.last_row_id ?? 0) || null;
+    }
+    if (conversacionId) {
+      await c.env.DB.prepare(
+        `INSERT INTO asistente_mensajes (conversacion_id, role, text) VALUES (?, 'user', ?)`,
+      )
+        .bind(conversacionId, lastUserMsg)
+        .run();
+    }
 
     const systemPrompt = `Sos el Asistente Institucional oficial de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina).
 Usuario actual: ${user.nombre} (${user.email}) · Roles: ${eff.roles.join(', ')}${isReadOnly ? ' (SOLO LECTURA)' : ''}.
@@ -405,15 +614,32 @@ Cómo operar con el MCP de SIGA 820:
         );
 
         if (functionCalls.length === 0) {
-          const replyText = modelParts
-            .filter((p): p is { text: string } => 'text' in p && typeof p.text === 'string')
-            .map((p) => p.text)
-            .join('\n')
-            .trim();
+          const replyText =
+            modelParts
+              .filter((p): p is { text: string } => 'text' in p && typeof p.text === 'string')
+              .map((p) => p.text)
+              .join('\n')
+              .trim() || 'Listo.';
+          if (conversacionId) {
+            await c.env.DB.prepare(
+              `INSERT INTO asistente_mensajes (conversacion_id, role, text, trace_json, model)
+               VALUES (?, 'model', ?, ?, ?)`,
+            )
+              .bind(conversacionId, replyText, trace.length > 0 ? JSON.stringify(trace) : null, model)
+              .run();
+            await c.env.DB.prepare(
+              `UPDATE asistente_conversaciones
+               SET modelo = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+               WHERE id = ?`,
+            )
+              .bind(model, conversacionId)
+              .run();
+          }
           return c.json({
             ok: true,
+            conversacionId,
             model,
-            reply: replyText || 'Listo.',
+            reply: replyText,
             trace,
           });
         }
@@ -483,10 +709,28 @@ Cómo operar con el MCP de SIGA 820:
         contents.push({ role: 'user', parts: responseParts });
       }
 
+      const limitReply =
+        'Se alcanzó el límite de pasos del asistente. Probá con una consulta más específica.';
+      if (conversacionId) {
+        await c.env.DB.prepare(
+          `INSERT INTO asistente_mensajes (conversacion_id, role, text, trace_json, model)
+           VALUES (?, 'model', ?, ?, ?)`,
+        )
+          .bind(conversacionId, limitReply, trace.length > 0 ? JSON.stringify(trace) : null, model)
+          .run();
+        await c.env.DB.prepare(
+          `UPDATE asistente_conversaciones
+           SET modelo = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+           WHERE id = ?`,
+        )
+          .bind(model, conversacionId)
+          .run();
+      }
       return c.json({
         ok: true,
+        conversacionId,
         model,
-        reply: 'Se alcanzó el límite de pasos del asistente. Probá con una consulta más específica.',
+        reply: limitReply,
         trace,
       });
     } catch (err) {

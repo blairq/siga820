@@ -720,7 +720,7 @@ describe('SIGA 820 API Integration Tests', () => {
       const backupJson = (await backupRes.json()) as {
         tablas: Record<string, Array<Record<string, unknown>>>;
       };
-      expect(Object.keys(backupJson.tablas).length).toBe(34);
+      expect(Object.keys(backupJson.tablas).length).toBe(36);
       expect(backupJson.tablas.documentos_estudiante.every((d) => !('archivo_base64' in d))).toBe(
         true,
       );
@@ -743,7 +743,7 @@ describe('SIGA 820 API Integration Tests', () => {
         permisos: Array<{ codigo: string }>;
         matriz: Record<string, Record<string, boolean>>;
       };
-      expect(body.permisos.length).toBe(32);
+      expect(body.permisos.length).toBe(33);
       expect(body.matriz.SECRETARIA['estadisticas:ver']).toBe(true);
 
       // Secretaria can view stats initially
@@ -1816,6 +1816,61 @@ describe('SIGA 820 API Integration Tests', () => {
         cookie: adminCookie,
       });
       expect(delRes.status).toBe(200);
+    });
+  });
+
+  describe('Asistente Gemini RBAC (asistente:usar) y Conversaciones', () => {
+    it('enforces asistente:usar by role and per-user override on conversations and chat', async () => {
+      const adminCookie = await loginAs('admin.demo@isettrelew.edu.ar');
+      const estCookie = await loginAs('estudiante.demo@isettrelew.edu.ar');
+
+      // 1. Con permiso habilitado por defecto, puede listar sus conversaciones
+      const okBefore = await api('GET', '/api/asistente/conversaciones', { cookie: estCookie });
+      expect(okBefore.status).toBe(200);
+      const okJson = (await okBefore.json()) as { conversaciones: unknown[] };
+      expect(Array.isArray(okJson.conversaciones)).toBe(true);
+
+      // 2. Admin revoca asistente:usar para el rol ESTUDIANTE
+      const revokeRole = await api('PUT', '/api/admin/rbac/toggle', {
+        cookie: adminCookie,
+        body: { rol: 'ESTUDIANTE', permiso: 'asistente:usar', habilitado: false },
+      });
+      expect(revokeRole.status).toBe(200);
+
+      // 3. Estudiante queda inmediatamente bloqueado (403) en conversaciones y chat
+      const blockedList = await api('GET', '/api/asistente/conversaciones', { cookie: estCookie });
+      expect(blockedList.status).toBe(403);
+      const blockedChat = await api('POST', '/api/asistente/chat', {
+        cookie: estCookie,
+        body: { messages: [{ role: 'user', text: 'Hola' }] },
+      });
+      expect(blockedChat.status).toBe(403);
+
+      // 4. Admin otorga override individual a este estudiante y recupera el acceso
+      const meEst = (await (await api('GET', '/api/auth/me', { cookie: estCookie })).json()) as {
+        user: { id: number };
+      };
+      const grantUser = await api('PUT', `/api/admin/usuarios/${meEst.user.id}/accesos`, {
+        cookie: adminCookie,
+        body: {
+          rolesExtra: [],
+          overrides: [{ permiso: 'asistente:usar', habilitado: true }],
+        },
+      });
+      expect(grantUser.status).toBe(200);
+
+      const okOverride = await api('GET', '/api/asistente/conversaciones', { cookie: estCookie });
+      expect(okOverride.status).toBe(200);
+
+      // Limpiar override y restaurar permiso del rol
+      await api('PUT', `/api/admin/usuarios/${meEst.user.id}/accesos`, {
+        cookie: adminCookie,
+        body: { rolesExtra: [], overrides: [] },
+      });
+      await api('PUT', '/api/admin/rbac/toggle', {
+        cookie: adminCookie,
+        body: { rol: 'ESTUDIANTE', permiso: 'asistente:usar', habilitado: true },
+      });
     });
   });
 });
