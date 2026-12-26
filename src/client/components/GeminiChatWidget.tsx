@@ -113,16 +113,33 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
     setErrorMsg(null);
   }, [user.id]);
 
+  // Consultar estado de configuración al montar y cuando el Admin actualiza la clave
   useEffect(() => {
-    if (!open) return;
-    apiFetch<AsistenteStatus>('/api/asistente/status')
-      .then((st) => {
-        setStatus(st);
-        setSelectedModel((prev) => prev || st.model || 'gemini-2.5-flash');
-      })
-      .catch(() => {});
+    let active = true;
+    const fetchStatus = () => {
+      apiFetch<AsistenteStatus>('/api/asistente/status')
+        .then((st) => {
+          if (!active) return;
+          setStatus(st);
+          setSelectedModel((prev) => prev || st.model || 'gemini-2.5-flash');
+        })
+        .catch(() => {
+          if (active) setStatus(null);
+        });
+    };
+    fetchStatus();
+    const onConfigChanged = () => fetchStatus();
+    window.addEventListener('siga820:gemini-config-changed', onConfigChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('siga820:gemini-config-changed', onConfigChanged);
+    };
+  }, [user.id]);
+
+  useEffect(() => {
+    if (!open || !status?.configured) return;
     void loadConversaciones();
-  }, [open, user.id]);
+  }, [open, status?.configured, user.id]);
 
   useEffect(() => {
     if (open && !showHistory) {
@@ -223,6 +240,11 @@ export function GeminiChatWidget({ user, currentRoute }: Props) {
       setSending(false);
     }
   };
+
+  // Si no hay GEMINI_API_KEY configurada, no renderizar nada del asistente
+  if (!status?.configured) {
+    return null;
+  }
 
   return createPortal(
     <>

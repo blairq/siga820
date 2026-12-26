@@ -771,6 +771,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
               });
               setGeminiConfigured(true);
               setGeminiKeyInput('');
+              window.dispatchEvent(new Event('siga820:gemini-config-changed'));
               notify('GEMINI_API_KEY guardada en .dev.vars. Asistente Gemini activo.', 'success');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Error guardando GEMINI_API_KEY', 'error');

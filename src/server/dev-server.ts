@@ -104,18 +104,21 @@ function getMimeType(filePath: string): string {
 }
 
 function loadLocalDevVars(): Record<string, string> {
-  const varsPath = path.join(ROOT_DIR, '.dev.vars');
   const vars: Record<string, string> = {};
-  if (!fs.existsSync(varsPath)) return vars;
-  const content = fs.readFileSync(varsPath, 'utf-8');
-  for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    const key = trimmed.slice(0, eq).trim();
-    const val = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
-    vars[key] = val;
+  // Carga primero .dev.vars y luego .env (así .env tiene prioridad sobre .dev.vars)
+  for (const filename of ['.dev.vars', '.env']) {
+    const varsPath = path.join(ROOT_DIR, filename);
+    if (!fs.existsSync(varsPath)) continue;
+    const content = fs.readFileSync(varsPath, 'utf-8');
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const key = trimmed.slice(0, eq).trim();
+      const val = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
+      if (val !== '') vars[key] = val;
+    }
   }
   return vars;
 }
