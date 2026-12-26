@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Users,
   Shield,
@@ -13,6 +15,11 @@ import {
   Phone,
   Clock,
   RefreshCw,
+  LayoutGrid,
+  Table2,
+  Search,
+  MapPin,
+  Calendar,
 } from 'lucide-react';
 import { apiFetch, CalificacionHistorial, formatDateAR, formatDni } from '../lib/api';
 import { CatedraDocsManager } from '../components/CatedraDocsManager';
@@ -83,9 +90,27 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
   const [perfil, setPerfil] = useState<DocentePerfil | null>(null);
   const [catedras, setCatedras] = useState<CatedraDocente[]>([]);
   const [selectedCat, setSelectedCat] = useState<CatedraDocente | null>(null);
+  const [catViewMode, setCatViewMode] = useState<'cards' | 'table'>('cards');
+  const [alumnosViewMode, setAlumnosViewMode] = useState<'table' | 'cards'>('table');
+  const [catSearch, setCatSearch] = useState('');
+  const [alumnoSearch, setAlumnoSearch] = useState('');
   const [catSubTab, setCatSubTabState] = useState<'alumnos' | 'material'>(() =>
     hashRoute.segments[3] === 'material' ? 'material' : 'alumnos',
   );
+
+  const openCatedra = useCallback((cat: CatedraDocente, tab: 'alumnos' | 'material' = 'alumnos') => {
+    setSelectedCat(cat);
+    setCatSubTabState(tab);
+    setAlumnoSearch('');
+    navigateHash(`/docente/inicio/catedra-${cat.id}/${tab}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const closeCatedra = useCallback(() => {
+    setSelectedCat(null);
+    navigateHash('/docente/inicio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const setCatSubTab = useCallback(
     (next: 'alumnos' | 'material') => {
@@ -102,19 +127,23 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
     if (hashRoute.segments[0] === 'docente' && hashRoute.segments[1] === 'inicio') {
       const catSeg = hashRoute.segments[2];
       const tabSeg = hashRoute.segments[3];
-      if (catSeg?.startsWith('catedra-')) {
+      if (!catSeg) {
+        setSelectedCat(null);
+        return;
+      }
+      if (catSeg.startsWith('catedra-')) {
         const cid = Number.parseInt(catSeg.slice('catedra-'.length), 10);
         const found = catedras.find((c) => c.id === cid);
-        if (found && selectedCat?.id !== found.id) setSelectedCat(found);
+        if (found) setSelectedCat(found);
       }
       if (tabSeg === 'alumnos' || tabSeg === 'material') {
         setCatSubTabState(tabSeg);
-      } else if (selectedCat) {
-        navigateHash(`/docente/inicio/catedra-${selectedCat.id}/${catSubTab}`, { replace: true });
       }
     }
-  }, [activeSection, hashRoute.segments, catedras, selectedCat, catSubTab]);
+  }, [activeSection, hashRoute.segments, catedras]);
+
   const [alumnos, setAlumnos] = useState<AlumnoCatedra[]>([]);
+  const [loadingAlumnos, setLoadingAlumnos] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingPriv, setSavingPriv] = useState(false);
 
@@ -135,15 +164,12 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
       );
       setPerfil(res.docente);
       setCatedras(res.catedras);
-      if (res.catedras.length > 0 && !selectedCat) {
-        setSelectedCat(res.catedras[0]);
-      }
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Error cargando cátedras', 'error');
     } finally {
       setLoading(false);
     }
-  }, [notify, selectedCat]);
+  }, [notify]);
 
   useEffect(() => {
     loadCatedras();
@@ -151,6 +177,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
 
   const loadAlumnos = useCallback(
     async (catedraId: number) => {
+      setLoadingAlumnos(true);
       try {
         const res = await apiFetch<{ alumnos: AlumnoCatedra[] }>(
           `/api/docente/catedras/${catedraId}/alumnos`,
@@ -158,6 +185,8 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
         setAlumnos(res.alumnos);
       } catch (e) {
         notify(e instanceof Error ? e.message : 'Error cargando alumnos', 'error');
+      } finally {
+        setLoadingAlumnos(false);
       }
     },
     [notify],
@@ -165,7 +194,33 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
 
   useEffect(() => {
     if (selectedCat) loadAlumnos(selectedCat.id);
+    else setAlumnos([]);
   }, [selectedCat, loadAlumnos]);
+
+  const filteredCatedras = useMemo(() => {
+    const q = catSearch.trim().toLowerCase();
+    if (!q) return catedras;
+    return catedras.filter(
+      (c) =>
+        c.materiaNombre.toLowerCase().includes(q) ||
+        c.planCodigo.toLowerCase().includes(q) ||
+        c.planNombre.toLowerCase().includes(q) ||
+        String(c.materiaNumero).includes(q) ||
+        (c.aula ?? '').toLowerCase().includes(q),
+    );
+  }, [catedras, catSearch]);
+
+  const filteredAlumnos = useMemo(() => {
+    const q = alumnoSearch.trim().toLowerCase();
+    if (!q) return alumnos;
+    return alumnos.filter(
+      (a) =>
+        a.apellido.toLowerCase().includes(q) ||
+        a.nombre.toLowerCase().includes(q) ||
+        a.dni.toLowerCase().includes(q) ||
+        a.estado.toLowerCase().includes(q),
+    );
+  }, [alumnos, alumnoSearch]);
 
   const handleSavePrivacy = async () => {
     if (!perfil) return;
@@ -259,70 +314,307 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
       {/* === MIS CÁTEDRAS === */}
       {activeSection !== 'privacidad' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {catedras.map((cat) => {
-              const active = selectedCat?.id === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCat(cat);
-                    navigateHash(`/docente/inicio/catedra-${cat.id}/${catSubTab}`);
-                  }}
-                  className={`siga-card p-4 text-left transition hover:-translate-y-0.5 ${
-                    active ? 'border-[#0D9488] ring-2 ring-[#0D9488]/25' : ''
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent)]">
-                      {cat.planCodigo} · UC {cat.materiaNumero}
-                    </span>
-                    {cat.parejaPedagogica && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-                        <Users className="h-3 w-3" /> Pareja Pedagógica
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="mt-2 font-display text-base font-bold leading-snug text-[var(--text)]">
-                    {cat.materiaNombre}
-                  </h3>
-                  <p className="mt-1 text-xs text-[var(--text-muted)]">
-                    {cat.anio}° año · Comisión {cat.comision} · {cat.cicloLectivo}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                    {cat.horario || 'Horario a confirmar'} · Aula {cat.aula || '—'}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedCat && (
+          {!selectedCat ? (
+            /* -------- LISTA DE CÁTEDRAS (TARJETA O TABLA) -------- */
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCatSubTab('alumnos')}
-                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
-                    catSubTab === 'alumnos'
-                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
-                      : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  Nómina y Calificaciones ({alumnos.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCatSubTab('material')}
-                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
-                    catSubTab === 'material'
-                      ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
-                      : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  Documentación de Cátedra y Horarios
-                </button>
+              <div className="siga-card flex flex-wrap items-center justify-between gap-3 p-4">
+                <div>
+                  <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                    Panel Docente · Mis Cátedras
+                  </p>
+                  <h2 className="font-display text-xl font-bold text-[var(--text)]">
+                    Seleccioná una materia para gestionarla
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {catedras.length} cátedra{catedras.length === 1 ? '' : 's'} asignada{catedras.length === 1 ? '' : 's'}. Hacé clic en cualquier materia para abrir su planilla de calificaciones, documentación y horarios.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                    <input
+                      type="text"
+                      value={catSearch}
+                      onChange={(e) => setCatSearch(e.target.value)}
+                      placeholder="Buscar materia o plan..."
+                      className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--text)] outline-none focus:border-[#0D9488]"
+                    />
+                  </div>
+
+                  <div
+                    className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5"
+                    role="group"
+                    aria-label="Cambiar vista de cátedras"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setCatViewMode('cards')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                        catViewMode === 'cards'
+                          ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" /> Tarjetas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCatViewMode('table')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                        catViewMode === 'table'
+                          ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <Table2 className="h-3.5 w-3.5" /> Tabla
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {filteredCatedras.length === 0 ? (
+                <div className="siga-card p-8 text-center text-sm text-[var(--text-muted)]">
+                  No se encontraron cátedras que coincidan con el filtro.
+                </div>
+              ) : catViewMode === 'cards' ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {filteredCatedras.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => openCatedra(cat, 'alumnos')}
+                      className="siga-card group flex flex-col justify-between p-5 text-left transition hover:-translate-y-0.5 hover:border-[#0D9488] hover:shadow-md"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="rounded-md bg-[var(--accent-soft)] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[var(--accent)]">
+                            {cat.planCodigo} · UC {cat.materiaNumero}
+                          </span>
+                          {cat.parejaPedagogica && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                              <Users className="h-3 w-3" /> Pareja Pedagógica
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-3 font-display text-lg font-bold leading-snug text-[var(--text)] group-hover:text-[#0D9488]">
+                          {cat.materiaNombre}
+                        </h3>
+                        <p className="mt-1 text-xs font-medium text-[var(--text-muted)]">
+                          {cat.anio}° año · Comisión {cat.comision} · Ciclo {cat.cicloLectivo} · {cat.regimen}
+                        </p>
+                        <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            {cat.horario || 'Horario a confirmar'}
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            Aula {cat.aula || '—'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs font-bold text-[#0D9488]">
+                        <span>Abrir materia y nómina</span>
+                        <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="siga-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[var(--bg-subtle)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                        <tr className="border-b border-[var(--border)]">
+                          <th className="px-4 py-3">Plan / UC</th>
+                          <th className="px-4 py-3">Materia</th>
+                          <th className="px-4 py-3">Año / Com.</th>
+                          <th className="px-4 py-3">Horario y Aula</th>
+                          <th className="px-4 py-3 text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredCatedras.map((cat) => (
+                          <tr
+                            key={cat.id}
+                            onClick={() => openCatedra(cat, 'alumnos')}
+                            className="cursor-pointer border-b border-[var(--border)]/60 transition hover:bg-[var(--bg-subtle)]/70"
+                          >
+                            <td className="px-4 py-3">
+                              <span className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-bold text-[var(--accent)]">
+                                {cat.planCodigo} · UC {cat.materiaNumero}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <p className="font-semibold text-[var(--text)]">{cat.materiaNombre}</p>
+                              {cat.parejaPedagogica && (
+                                <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                                  <Users className="h-3 w-3" /> Pareja Pedagógica
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-[var(--text-muted)]">
+                              {cat.anio}° · Com. {cat.comision} ({cat.cicloLectivo})
+                            </td>
+                            <td className="px-4 py-3 text-[var(--text-muted)]">
+                              {cat.horario || 'A confirmar'} · Aula {cat.aula || '—'}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCatedra(cat, 'alumnos');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#0F2744] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0D9488] dark:bg-[#0D9488]"
+                              >
+                                Abrir <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* -------- VISTA ENFOCADA DE LA CÁTEDRA ACTIVA -------- */
+            <div className="space-y-5">
+              {/* Banner destacado de la materia seleccionada */}
+              <div className="rounded-2xl bg-gradient-to-r from-[#0F2744] via-[#123659] to-[#0D9488] p-5 text-white shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={closeCatedra}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white backdrop-blur-sm transition hover:bg-white/25"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Volver a Mis Cátedras ({catedras.length})
+                  </button>
+
+                  {catedras.length > 1 && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-white/80">Cambiar materia:</span>
+                      <select
+                        value={selectedCat.id}
+                        onChange={(e) => {
+                          const next = catedras.find((c) => c.id === Number(e.target.value));
+                          if (next) openCatedra(next, catSubTab);
+                        }}
+                        className="max-w-[260px] rounded-xl border border-white/25 bg-white/15 px-3 py-1.5 text-xs font-bold text-white outline-none backdrop-blur-sm focus:bg-[#0F2744]"
+                      >
+                        {catedras.map((c) => (
+                          <option key={c.id} value={c.id} className="text-slate-900">
+                            [{c.planCodigo} · UC {c.materiaNumero}] {c.materiaNombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-emerald-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-300/40">
+                        ● Viendo Cátedra Activa
+                      </span>
+                      <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold">
+                        {selectedCat.planCodigo} · UC {selectedCat.materiaNumero}
+                      </span>
+                      {selectedCat.parejaPedagogica && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-400/25 px-2.5 py-0.5 text-[10px] font-bold text-violet-100">
+                          <Users className="h-3 w-3" /> Pareja Pedagógica
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                      {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
+                    </h2>
+                    <p className="mt-1 text-xs text-white/85">
+                      {selectedCat.planNombre} · {selectedCat.anio}° año · Comisión {selectedCat.comision} · Ciclo {selectedCat.cicloLectivo} · {selectedCat.horario || 'Horario a confirmar'} · Aula {selectedCat.aula || '—'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="rounded-xl bg-white/15 px-4 py-2 text-center backdrop-blur-sm">
+                      <p className="font-mono text-xl font-extrabold leading-none">{alumnos.length}</p>
+                      <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/80">
+                        Estudiantes
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pestañas de la cátedra activa */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCatSubTab('alumnos')}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                      catSubTab === 'alumnos'
+                        ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                        : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Nómina y Calificaciones ({alumnos.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCatSubTab('material')}
+                    className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                      catSubTab === 'material'
+                        ? 'bg-[#0F2744] text-white shadow-sm dark:bg-[#0D9488]'
+                        : 'border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    Documentación de Cátedra y Horarios
+                  </button>
+                </div>
+
+                {catSubTab === 'alumnos' && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+                      <input
+                        type="text"
+                        value={alumnoSearch}
+                        onChange={(e) => setAlumnoSearch(e.target.value)}
+                        placeholder="Filtrar estudiante o DNI..."
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1.5 pl-8 pr-3 text-xs text-[var(--text)] outline-none focus:border-[#0D9488]"
+                      />
+                    </div>
+                    <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setAlumnosViewMode('table')}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                          alumnosViewMode === 'table'
+                            ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        <Table2 className="h-3.5 w-3.5" /> Tabla
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAlumnosViewMode('cards')}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                          alumnosViewMode === 'cards'
+                            ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                            : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        <LayoutGrid className="h-3.5 w-3.5" /> Tarjetas
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {catSubTab === 'material' ? (
@@ -333,50 +625,45 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                   notify={notify}
                 />
               ) : (
-            <div className="siga-card p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
-                <div>
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
-                    Planilla de Calificaciones · Historial Append-Only
-                  </p>
-                  <h3 className="font-display text-xl font-bold text-[var(--text)]">
-                    {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
-                  </h3>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
-                  <BookOpen className="h-3.5 w-3.5" /> {alumnos.length} estudiantes
-                </span>
-              </div>
+                <div className="siga-card p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+                    <div>
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--accent)]">
+                        Planilla de Calificaciones · Historial Append-Only
+                      </p>
+                      <h3 className="font-display text-lg font-bold text-[var(--text)]">
+                        {selectedCat.materiaNumero}. {selectedCat.materiaNombre}
+                      </h3>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--brand-soft)] px-3 py-1 text-xs font-semibold">
+                      <BookOpen className="h-3.5 w-3.5" /> {filteredAlumnos.length} de {alumnos.length} estudiantes
+                    </span>
+                  </div>
 
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                      <th className="py-2 pr-3">Estudiante</th>
-                      <th className="py-2 pr-3">DNI</th>
-                      <th className="py-2 pr-3">Estado</th>
-                      <th className="py-2 pr-3 text-center">Nota</th>
-                      <th className="py-2 pr-3 text-center">Intentos</th>
-                      <th className="py-2 text-right">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {alumnos.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
-                          No hay estudiantes registrados en esta cátedra.
-                        </td>
-                      </tr>
-                    ) : (
-                      alumnos.map((a) => (
-                        <tr key={a.estudianteId} className="border-b border-[var(--border)]/60">
-                          <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
-                            {a.apellido}, {a.nombre}
-                          </td>
-                          <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">
-                            {formatDni(a.dni)}
-                          </td>
-                          <td className="py-2.5 pr-3">
+                  {loadingAlumnos ? (
+                    <div className="flex items-center justify-center py-10">
+                      <RefreshCw className="h-5 w-5 animate-spin text-[var(--accent)]" />
+                    </div>
+                  ) : filteredAlumnos.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+                      No hay estudiantes registrados que coincidan con el filtro.
+                    </div>
+                  ) : alumnosViewMode === 'cards' ? (
+                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredAlumnos.map((a) => (
+                        <div
+                          key={a.estudianteId}
+                          className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-4"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-[var(--text)]">
+                                {a.apellido}, {a.nombre}
+                              </p>
+                              <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                DNI {formatDni(a.dni)}
+                              </p>
+                            </div>
                             <span
                               className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                 a.estado === 'APROBADA'
@@ -390,42 +677,110 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                             >
                               {a.estado}
                             </span>
-                          </td>
-                          <td className="py-2.5 pr-3 text-center font-mono font-bold">
-                            {a.notaFinal ?? '—'}
-                          </td>
-                          <td className="py-2.5 pr-3 text-center font-mono text-[var(--text-muted)]">
-                            {a.historial.length}
-                          </td>
-                          <td className="py-2.5 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setHistoryTarget(a)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
-                              >
-                                <History className="h-3 w-3" /> Historial
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setGradeTarget(a);
-                                  setCondicion('Promocionada');
-                                  setNota('8');
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
-                              >
-                                <PlusCircle className="h-3 w-3" /> Cargar nota
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                          </div>
+
+                          <div className="mt-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
+                            <span>
+                              Nota actual: <strong className="font-mono text-[var(--text)]">{a.notaFinal ?? '—'}</strong>
+                            </span>
+                            <span className="font-mono">{a.historial.length} intento{a.historial.length === 1 ? '' : 's'}</span>
+                          </div>
+
+                          <div className="mt-3 flex items-center gap-2 border-t border-[var(--border)] pt-3">
+                            <button
+                              type="button"
+                              onClick={() => setHistoryTarget(a)}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
+                            >
+                              <History className="h-3 w-3" /> Historial
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setGradeTarget(a);
+                                setCondicion('Promocionada');
+                                setNota('8');
+                              }}
+                              className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                            >
+                              <PlusCircle className="h-3 w-3" /> Cargar nota
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-4 overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[var(--border)] text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                            <th className="py-2 pr-3">Estudiante</th>
+                            <th className="py-2 pr-3">DNI</th>
+                            <th className="py-2 pr-3">Estado</th>
+                            <th className="py-2 pr-3 text-center">Nota</th>
+                            <th className="py-2 pr-3 text-center">Intentos</th>
+                            <th className="py-2 text-right">Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredAlumnos.map((a) => (
+                            <tr key={a.estudianteId} className="border-b border-[var(--border)]/60">
+                              <td className="py-2.5 pr-3 font-semibold text-[var(--text)]">
+                                {a.apellido}, {a.nombre}
+                              </td>
+                              <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">
+                                {formatDni(a.dni)}
+                              </td>
+                              <td className="py-2.5 pr-3">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    a.estado === 'APROBADA'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : a.estado === 'REGULAR'
+                                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                        : a.estado === 'DESAPROBADA'
+                                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                          : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {a.estado}
+                                </span>
+                              </td>
+                              <td className="py-2.5 pr-3 text-center font-mono font-bold">
+                                {a.notaFinal ?? '—'}
+                              </td>
+                              <td className="py-2.5 pr-3 text-center font-mono text-[var(--text-muted)]">
+                                {a.historial.length}
+                              </td>
+                              <td className="py-2.5 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setHistoryTarget(a)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold hover:bg-[var(--bg-subtle)]"
+                                  >
+                                    <History className="h-3 w-3" /> Historial
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setGradeTarget(a);
+                                      setCondicion('Promocionada');
+                                      setNota('8');
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                                  >
+                                    <PlusCircle className="h-3 w-3" /> Cargar nota
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
