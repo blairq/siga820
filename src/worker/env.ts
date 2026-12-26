@@ -63,6 +63,7 @@ export interface Env {
   LOCAL_ADMIN_EMAIL?: string;
   LOCAL_ADMIN_PASSWORD?: string;
   LOCAL_ADMIN_PASSWORD_HASH?: string;
+  MCP_BOOTSTRAP_TOKEN?: string;
   APP_NAME?: string;
   INSTITUTION_NAME?: string;
   INSTITUTION_CITY?: string;

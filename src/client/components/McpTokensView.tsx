@@ -45,6 +45,7 @@ const SCOPE_LABELS: Record<string, string> = {
   'write:calendario': 'Crear eventos de calendario',
   'write:documentos': 'Publicar documentación',
   'read:auditoria': 'Ver bitácora de auditoría',
+  'admin:setup': 'Instalación: FUSE, Google Drive, DB y logs (solo Admin)',
 };
 
 interface Props {
@@ -215,7 +216,9 @@ export function McpTokensView({ notify }: Props) {
           <p className="mb-1.5 text-[11px] font-semibold">Permisos (scopes) habilitados:</p>
           <div className="flex flex-wrap gap-2">
             {Object.entries(SCOPE_LABELS).map(([code, label]) => {
-              const disabled = rol === 'AUDITORIA' && code.startsWith('write:');
+              const disabled =
+                (rol === 'AUDITORIA' && code.startsWith('write:')) ||
+                (rol !== 'ADMIN' && code === 'admin:setup');
               const active = !disabled && selectedScopes.includes(code);
               return (
                 <button

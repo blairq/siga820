@@ -1360,6 +1360,34 @@ describe('SIGA 820 API Integration Tests', () => {
       // 4. Subsequent call with revoked token -> 401
       const afterRevoke = await mcpCall('tools/call', { name: 'siga_health', arguments: {} });
       expect(afterRevoke.status).toBe(401);
+
+      // 5. Bootstrap Admin MCP token can inspect setup status and self-revoke
+      env.MCP_BOOTSTRAP_TOKEN = 'siga820_mcp_bootstrap_test_token_12345';
+      const bootCall = async (method: string, params?: unknown) =>
+        app.fetch(
+          new Request('http://localhost:8787/api/mcp', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer siga820_mcp_bootstrap_test_token_12345',
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }),
+          }),
+          env,
+        );
+
+      const bootStatus = await bootCall('tools/call', { name: 'siga_setup_status', arguments: {} });
+      expect(bootStatus.status).toBe(200);
+
+      const bootRevoke = await bootCall('tools/call', {
+        name: 'siga_revoke_self_token',
+        arguments: {},
+      });
+      expect(bootRevoke.status).toBe(200);
+      expect(env.MCP_BOOTSTRAP_TOKEN).toBeUndefined();
+
+      const bootAfter = await bootCall('tools/call', { name: 'siga_setup_status', arguments: {} });
+      expect(bootAfter.status).toBe(401);
     });
   });
 });

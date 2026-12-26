@@ -26,6 +26,7 @@ export const MCP_AVAILABLE_SCOPES = [
   'write:calendario',
   'write:documentos',
   'read:auditoria',
+  'admin:setup',
 ] as const;
 
 type McpScope = (typeof MCP_AVAILABLE_SCOPES)[number];
@@ -236,6 +237,77 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_setup_status',
+    description:
+      'Inspecciona el estado de instalación del sistema (FUSE Drive, Google Drive OAuth, directorios PDFs/imágenes y Base de Datos).',
+    requiredScope: 'admin:setup',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_setup_detect_drives',
+    description: 'Detecta automáticamente discos y carpetas de Google Drive / FUSE montados en el equipo.',
+    requiredScope: 'admin:setup',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_setup_configure_fuse',
+    description:
+      'Configura y verifica permisos de escritura en la ruta del Drive montado vía FUSE (guarda DOCS_DRIVE_DIR en .dev.vars).',
+    requiredScope: 'admin:setup',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Ruta absoluta del montaje FUSE o carpeta Drive' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'siga_setup_google_oauth',
+    description:
+      'Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en .dev.vars y devuelve el enlace directo para conectar Google Drive.',
+    requiredScope: 'admin:setup',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clientId: { type: 'string' },
+        clientSecret: { type: 'string' },
+      },
+      required: ['clientId', 'clientSecret'],
+    },
+  },
+  {
+    name: 'siga_setup_initialize',
+    description:
+      'Genera la base de datos (migraciones SQL, 9 planes DCI y RBAC) y crea toda la estructura de directorios para imágenes, PDFs, tmp, logs y backups.',
+    requiredScope: 'admin:setup',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seedDemo: { type: 'boolean', description: 'Incluir datos demo iniciales (default: false)' },
+      },
+    },
+  },
+  {
+    name: 'siga_setup_cleanup_tmp',
+    description: 'Borra archivos temporarios (.tmp/.part y carpeta tmp/) y devuelve espacio liberado.',
+    requiredScope: 'admin:setup',
+    writeTool: true,
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'siga_setup_logs',
+    description: 'Lee los últimos logs persistentes del sistema (logs/siga820-YYYY-MM-DD.log).',
+    requiredScope: 'admin:setup',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'integer', description: 'Cantidad máxima de entradas (default 50)' } },
+    },
+  },
+  {
     name: 'siga_revoke_self_token',
     description:
       'Revoca y borra inmediatamente el token MCP actual al terminar la sesión (buena práctica de seguridad).',
@@ -263,6 +335,27 @@ async function authenticateMcpBearer(
   const rawToken = match[1].trim();
   if (!rawToken.startsWith('siga820_mcp_')) {
     return { ok: false, error: 'Formato de token MCP inválido.' };
+  }
+
+  // Soporte para token bootstrap de instalación inicial (antes incluso de crear tablas en DB)
+  if (c.env.MCP_BOOTSTRAP_TOKEN && rawToken === c.env.MCP_BOOTSTRAP_TOKEN) {
+    return {
+      ok: true,
+      tokenRow: {
+        id: 0,
+        nombre: 'bootstrap-admin-install',
+        token_prefix: `${rawToken.slice(0, 18)}…`,
+        token_hash: 'bootstrap',
+        rol: 'ADMIN',
+        scopes_json: JSON.stringify(MCP_AVAILABLE_SCOPES),
+        expires_at: new Date(Date.now() + MCP_DEFAULT_TTL_HOURS * 3600 * 1000).toISOString(),
+        revoked_at: null,
+        last_used_at: null,
+        creado_por: null,
+        created_at: new Date().toISOString(),
+      },
+      scopes: new Set<string>(MCP_AVAILABLE_SCOPES),
+    };
   }
 
   await ensureMcpTokensTable(c.env.DB);
@@ -362,12 +455,16 @@ export function registerMcpRoutes(
     const defaultScopes: McpScope[] =
       d.rol === 'AUDITORIA'
         ? ['read:catalog', 'read:auditoria']
-        : [...MCP_AVAILABLE_SCOPES];
+        : d.rol === 'ADMIN'
+          ? [...MCP_AVAILABLE_SCOPES]
+          : MCP_AVAILABLE_SCOPES.filter((s) => s !== 'admin:setup');
     const requestedScopes = d.scopes ?? defaultScopes;
     const effectiveScopes =
       d.rol === 'AUDITORIA'
         ? requestedScopes.filter((s) => s.startsWith('read:'))
-        : requestedScopes;
+        : d.rol === 'ADMIN'
+          ? requestedScopes
+          : requestedScopes.filter((s) => s !== 'admin:setup');
 
     const { raw, prefix } = generateRawMcpToken();
     const hash = await sha256Hex(raw);
@@ -719,7 +816,98 @@ export function registerMcpRoutes(
             return okTool({ registros: results ?? [] });
           }
 
+          case 'siga_setup_status': {
+            const fuse = c.env.SYSTEM_OPS ? await c.env.SYSTEM_OPS.getFuseStatus() : null;
+            let planesCount = 0;
+            try {
+              const p = await c.env.DB.prepare(`SELECT COUNT(*) AS c FROM planes_estudio`).first<{ c: number }>();
+              planesCount = p?.c ?? 0;
+            } catch {
+              planesCount = 0;
+            }
+            return okTool({
+              runtime: c.env.SYSTEM_OPS?.runtime ?? 'cloudflare-worker',
+              googleOAuthConfigured: Boolean(
+                c.env.GOOGLE_CLIENT_ID?.trim() && c.env.GOOGLE_CLIENT_SECRET?.trim(),
+              ),
+              planesCount,
+              fuse,
+            });
+          }
+
+          case 'siga_setup_detect_drives': {
+            if (!c.env.SYSTEM_OPS) {
+              return okTool({ drives: [], note: 'Disponible en servidor Workspace/Node.' });
+            }
+            const drives = await c.env.SYSTEM_OPS.detectMountedDrives();
+            return okTool({ drives });
+          }
+
+          case 'siga_setup_configure_fuse': {
+            if (!c.env.SYSTEM_OPS) {
+              return okTool({ ok: false, error: 'FUSE solo disponible en servidor Workspace/Node.' });
+            }
+            const res = await c.env.SYSTEM_OPS.configureFusePath(String(args.path ?? ''));
+            return okTool(res);
+          }
+
+          case 'siga_setup_google_oauth': {
+            if (!c.env.SYSTEM_OPS?.saveGoogleOAuthCredentials) {
+              return okTool({
+                ok: false,
+                error: 'En Cloudflare Workers configurá los secrets con `wrangler secret put`.',
+              });
+            }
+            const cid = String(args.clientId ?? '').trim();
+            const csec = String(args.clientSecret ?? '').trim();
+            if (cid.length < 10 || csec.length < 6) {
+              return okTool({ ok: false, error: 'clientId o clientSecret inválidos.' });
+            }
+            await c.env.SYSTEM_OPS.saveGoogleOAuthCredentials(cid, csec);
+            const origin = new URL(c.req.url).origin;
+            return okTool({
+              ok: true,
+              message: 'Credenciales Google OAuth guardadas en .dev.vars.',
+              googleDriveConnectUrl: `${origin}/api/admin/setup/google-drive/start`,
+              redirectUris: [
+                `${origin}/api/admin/setup/google-drive/callback`,
+                `${origin}/api/calendario/google/callback`,
+                `${origin}/api/auth/google/callback`,
+              ],
+            });
+          }
+
+          case 'siga_setup_initialize': {
+            if (!c.env.SYSTEM_OPS) {
+              return okTool({ ok: false, error: 'Inicialización local disponible en servidor Workspace/Node.' });
+            }
+            const res = await c.env.SYSTEM_OPS.initializeDatabaseAndDirs({
+              seedDemo: Boolean(args.seedDemo),
+            });
+            return okTool(res);
+          }
+
+          case 'siga_setup_cleanup_tmp': {
+            if (!c.env.SYSTEM_OPS) return okTool({ ok: true, removedFiles: 0, freedBytes: 0 });
+            const res = await c.env.SYSTEM_OPS.cleanupTempFiles();
+            return okTool({ ok: true, ...res });
+          }
+
+          case 'siga_setup_logs': {
+            if (!c.env.SYSTEM_OPS) return okTool({ logs: [] });
+            const limit = Math.min(200, Math.max(10, Number(args.limit ?? 50) || 50));
+            const logs = await c.env.SYSTEM_OPS.readSystemLogs(limit);
+            return okTool({ logs });
+          }
+
           case 'siga_revoke_self_token': {
+            if (tokenRow.id === 0) {
+              c.env.MCP_BOOTSTRAP_TOKEN = undefined;
+              return okTool({
+                ok: true,
+                message: 'Token bootstrap de instalación revocado de la memoria del servidor.',
+              });
+            }
             await c.env.DB.prepare(`DELETE FROM mcp_tokens WHERE id = ?`)
               .bind(tokenRow.id)
               .run();

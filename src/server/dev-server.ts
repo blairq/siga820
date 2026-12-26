@@ -194,6 +194,31 @@ async function main() {
     fuseConfigured: Boolean(configuredDriveDir),
   });
 
+  // Si el sistema no está completamente instalado (ej. modo google sin FUSE) o si se pide
+  // MCP_BOOTSTRAP=1, emitimos un token efímero de instalación (12h) para instalar todo vía Antigravity MCP
+  const fuseBootStatus = await systemOps.getFuseStatus();
+  const shouldBootstrapMcp =
+    process.env.MCP_BOOTSTRAP === '1' ||
+    localVars.MCP_BOOTSTRAP === '1' ||
+    !fuseBootStatus.writable ||
+    !fuseBootStatus.dirsReady;
+
+  let bootstrapMcpToken: string | undefined = process.env.MCP_BOOTSTRAP_TOKEN;
+  if (shouldBootstrapMcp && !bootstrapMcpToken) {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const rand = Buffer.from(bytes).toString('base64url');
+    bootstrapMcpToken = `siga820_mcp_${rand}`;
+    console.log('');
+    console.log('========================================================================');
+    console.log('[SIGA 820] MCP Admin de Instalación listo (vencimiento: 12 horas)');
+    console.log(`  Endpoint: http://localhost:${port}/api/mcp`);
+    console.log(`  Bearer:   ${bootstrapMcpToken}`);
+    console.log('  Tip: Al terminar, pedile a Antigravity que llame siga_revoke_self_token');
+    console.log('========================================================================');
+    console.log('');
+  }
+
   const env: Env = {
     DB: adapter.db,
     get DOCS_BUCKET() {
@@ -215,6 +240,12 @@ async function main() {
     LOCAL_ADMIN_PASSWORD: process.env.LOCAL_ADMIN_PASSWORD ?? localVars.LOCAL_ADMIN_PASSWORD,
     LOCAL_ADMIN_PASSWORD_HASH:
       process.env.LOCAL_ADMIN_PASSWORD_HASH ?? localVars.LOCAL_ADMIN_PASSWORD_HASH,
+    get MCP_BOOTSTRAP_TOKEN() {
+      return bootstrapMcpToken;
+    },
+    set MCP_BOOTSTRAP_TOKEN(val: string | undefined) {
+      bootstrapMcpToken = val;
+    },
     APP_NAME: 'SIGA 820',
     INSTITUTION_NAME: 'Instituto Superior de Educación Tecnológica N° 820',
     INSTITUTION_CITY: 'Trelew, Chubut',
