@@ -1600,7 +1600,7 @@ Cómo comportarte como asistente personalizado de este usuario:
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     try {
-      for (let round = 0; round < 6; round++) {
+      for (let round = 0; round < 8; round++) {
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

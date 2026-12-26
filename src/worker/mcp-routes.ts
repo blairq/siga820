@@ -542,6 +542,40 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_cargar_calificaciones_lote',
+    description:
+      'Carga masivamente múltiples calificaciones (lote de estudiantes) para una materia y plan, validando cada nota según RAM Chubut y guardando snapshot normativo.',
+    requiredScope: 'write:calificaciones',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        planCodigo: { type: 'string', description: 'Código del plan DCI (ej. Confección2020, Logística2023)' },
+        materiaNumero: { type: 'integer', description: 'Número de materia dentro del plan' },
+        instancia: { type: 'string', enum: ['CURSADA', 'FINAL', 'LIBRE', 'EQUIVALENCIA'] },
+        fecha: { type: 'string', description: 'Fecha YYYY-MM-DD (opcional, por defecto hoy)' },
+        items: {
+          type: 'array',
+          description: 'Listado de calificaciones a cargar',
+          items: {
+            type: 'object',
+            properties: {
+              estudianteId: { type: 'integer' },
+              condicion: {
+                type: 'string',
+                enum: ['Promocionada', 'Cursada', 'Final', 'Libre', 'Equivalencia', 'Desaprobada', 'Ausente'],
+              },
+              nota: { type: 'number' },
+              ausente: { type: 'boolean' },
+              observaciones: { type: 'string' },
+            },
+            required: ['estudianteId', 'condicion'],
+          },
+        },
+      },
+      required: ['planCodigo', 'materiaNumero', 'instancia', 'items'],
+    },
+  },
+  {
     name: 'siga_exportar_documento',
     description:
       'Genera un archivo descargable real en Excel (.xlsx), CSV (.csv), Word (.doc) o PDF (.pdf) a partir de listados (columnas + filas) y/o texto propio redactado. Devuelve un link de descarga directa.',
@@ -1051,7 +1085,13 @@ const MCP_TOOL_RBAC: Record<
   siga_create_evento_calendario: { anyOf: ['calendario_academico:gestionar'] },
   siga_create_documento_portal: { anyOf: ['doc_institucional:gestionar', 'doc_academica:gestionar'] },
   siga_list_estudiantes: {
-    anyOf: ['estudiantes:gestionar', 'bedelia:inscribir_carrera', 'trayectoria:ver_todos'],
+    anyOf: [
+      'estudiantes:gestionar',
+      'bedelia:inscribir_carrera',
+      'trayectoria:ver_todos',
+      'calificaciones:cargar',
+      'catedras:ver',
+    ],
   },
   siga_create_estudiante: { anyOf: ['estudiantes:gestionar', 'bedelia:inscribir_carrera'] },
   siga_inscribir_estudiante_carrera: { anyOf: ['bedelia:inscribir_carrera', 'estudiantes:gestionar'] },
@@ -1067,6 +1107,7 @@ const MCP_TOOL_RBAC: Record<
   siga_delete_organigrama_cargo: { anyOf: ['organigrama:editar'] },
   siga_create_ventana: { anyOf: ['ventanas:gestionar'] },
   siga_cargar_calificacion: { anyOf: ['calificaciones:cargar'] },
+  siga_cargar_calificaciones_lote: { anyOf: ['calificaciones:cargar'] },
   siga_list_auditoria: { anyOf: ['auditoria:ver'] },
   siga_setup_status: { adminOnly: true },
   siga_setup_detect_drives: { adminOnly: true },
@@ -1528,13 +1569,23 @@ async function runMcpToolHandler(
             const conds: string[] = [];
             const params: unknown[] = [];
             if (q) {
-              const like = `%${q}%`;
-              conds.push(`(e.dni LIKE ? OR e.apellido LIKE ? OR e.nombre LIKE ? OR COALESCE(e.email_contacto,'') LIKE ?)`);
-              params.push(like, like, like, like);
+              // Búsqueda por palabras separadas: "Ana Gomez" o "Gomez, Ana" matchea nombre + apellido
+              const tokens = q
+                .split(/[\s,;]+/)
+                .map((t) => t.trim())
+                .filter((t) => t.length > 0)
+                .slice(0, 6);
+              for (const tok of tokens) {
+                const like = `%${tok}%`;
+                conds.push(
+                  `(LOWER(e.dni) LIKE LOWER(?) OR LOWER(e.apellido) LIKE LOWER(?) OR LOWER(e.nombre) LIKE LOWER(?) OR LOWER(COALESCE(e.email_contacto,'')) LIKE LOWER(?))`,
+                );
+                params.push(like, like, like, like);
+              }
             }
             if (planCodigo) {
               conds.push(
-                `EXISTS (SELECT 1 FROM inscripciones_carrera ic JOIN planes_estudio p ON p.id = ic.plan_id WHERE ic.estudiante_id = e.id AND p.codigo = ?)`,
+                `EXISTS (SELECT 1 FROM inscripciones_carrera ic JOIN planes_estudio p ON p.id = ic.plan_id WHERE ic.estudiante_id = e.id AND LOWER(p.codigo) = LOWER(?))`,
               );
               params.push(planCodigo);
             }
@@ -2038,7 +2089,7 @@ async function runMcpToolHandler(
             const ins = await c.env.DB.prepare(
               `INSERT INTO calificaciones
                (estudiante_id, inscripcion_carrera_id, plan_id, materia_id, instancia, condicion,
-                nota, ausente, fecha, observaciones, cargado_por, ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
+                nota, ausente, fecha, observaciones, cargada_por, ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
               .bind(
@@ -2068,6 +2119,100 @@ async function runMcpToolHandler(
               detalle: { estId, planCodigo, materiaNumero: matNum, instancia, condicion, nota },
             });
             return okTool({ ok: true, id: calId, ramSnapshot: snap });
+          }
+
+          case 'siga_cargar_calificaciones_lote': {
+            const planCodigo = String(args.planCodigo ?? '').trim();
+            const matNum = Number(args.materiaNumero);
+            const instancia = String(args.instancia) as InstanciaCalificacion;
+            const fechaDefault = args.fecha ? String(args.fecha) : new Date().toISOString().slice(0, 10);
+            const rawItems = Array.isArray(args.items) ? (args.items as Array<Record<string, unknown>>) : [];
+            if (!planCodigo || !Number.isInteger(matNum) || rawItems.length === 0) {
+              return okTool({ ok: false, error: 'Faltan planCodigo, materiaNumero o items.' });
+            }
+
+            const cargadas: Array<{ estudianteId: number; calificacionId: number; condicion: string; nota: number | null }> = [];
+            const errores: Array<{ estudianteId: number; error: string }> = [];
+
+            for (const item of rawItems.slice(0, 100)) {
+              const estId = Number(item.estudianteId);
+              const condicion = String(item.condicion ?? '') as CondicionCalificacion;
+              const nota = item.nota !== undefined && item.nota !== null ? Number(item.nota) : null;
+              const ausente = Boolean(item.ausente);
+
+              const check = validarCalificacionRAM({ instancia, condicion, nota, ausente });
+              if (!check.valido) {
+                errores.push({ estudianteId: estId, error: check.errores.join(' ') });
+                continue;
+              }
+
+              const ic = await c.env.DB.prepare(
+                `SELECT ic.id AS ic_id, p.id AS plan_id, m.id AS materia_id
+                 FROM inscripciones_carrera ic
+                 JOIN planes_estudio p ON p.id = ic.plan_id
+                 JOIN materias m ON m.plan_id = p.id AND m.numero = ?
+                 WHERE ic.estudiante_id = ? AND LOWER(p.codigo) = LOWER(?)
+                 ORDER BY ic.cohorte DESC LIMIT 1`,
+              )
+                .bind(matNum, estId, planCodigo)
+                .first<{ ic_id: number; plan_id: number; materia_id: number }>();
+
+              if (!ic) {
+                errores.push({
+                  estudianteId: estId,
+                  error: `No tiene inscripción en el plan ${planCodigo} o materia #${matNum} inexistente.`,
+                });
+                continue;
+              }
+
+              const snap = buildRamSnapshotForCondicion(condicion);
+              const ins = await c.env.DB.prepare(
+                `INSERT INTO calificaciones
+                 (estudiante_id, inscripcion_carrera_id, plan_id, materia_id, instancia, condicion,
+                  nota, ausente, fecha, observaciones, cargada_por, ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              )
+                .bind(
+                  estId,
+                  ic.ic_id,
+                  ic.plan_id,
+                  ic.materia_id,
+                  instancia,
+                  condicion,
+                  nota,
+                  ausente ? 1 : 0,
+                  fechaDefault,
+                  item.observaciones ? String(item.observaciones) : null,
+                  tokenRow.creado_por,
+                  snap.ramNormativa,
+                  snap.ramNotaMinAprobacion,
+                  snap.ramAcreditaAprobacion ? 1 : 0,
+                )
+                .run();
+              cargadas.push({
+                estudianteId: estId,
+                calificacionId: Number(ins.meta.last_row_id),
+                condicion,
+                nota,
+              });
+            }
+
+            await writeMcpAudit(c.env.DB, {
+              usuarioId: tokenRow.creado_por,
+              tokenName: tokenRow.nombre,
+              accion: 'MCP_CARGA_CALIFICACIONES_LOTE',
+              entidad: 'calificaciones',
+              entidadId: matNum,
+              detalle: { planCodigo, matNum, instancia, cargadas: cargadas.length, errores: errores.length },
+            });
+
+            return okTool({
+              ok: errores.length === 0,
+              cargadasCount: cargadas.length,
+              erroresCount: errores.length,
+              cargadas,
+              errores,
+            });
           }
 
           case 'siga_list_auditoria': {
