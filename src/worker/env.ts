@@ -48,6 +48,7 @@ export interface SystemOpsAdapter {
   cleanupTempFiles(): Promise<{ removedFiles: number; freedBytes: number }>;
   saveGoogleOAuthCredentials?(clientId: string, clientSecret: string): Promise<{ ok: boolean }>;
   saveGeminiApiKey?(apiKey: string): Promise<{ ok: boolean }>;
+  saveGeminiModel?(model: string): Promise<{ ok: boolean }>;
   writeSystemLog(level: 'info' | 'warn' | 'error', event: string, details?: Record<string, unknown>): void;
   readSystemLogs(limit?: number): Promise<SystemLogEntry[]>;
 }

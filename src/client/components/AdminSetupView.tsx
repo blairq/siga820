@@ -19,6 +19,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { apiFetch, formatBytes } from '../lib/api';
+import { AdminGeminiPanel } from './AdminGeminiPanel';
 
 interface GoogleDriveStatus {
   configuredOAuth: boolean;
@@ -106,9 +107,6 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
 
   // Opciones avanzadas (FUSE manual) colapsadas por defecto
   const [showAdvancedFuse, setShowAdvancedFuse] = useState(false);
-  const [geminiConfigured, setGeminiConfigured] = useState(false);
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [savingGemini, setSavingGemini] = useState(false);
   const [fusePathInput, setFusePathInput] = useState('');
   const [busyFuse, setBusyFuse] = useState(false);
 
@@ -121,9 +119,6 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
         apiFetch<{ logs: SystemLogEntry[] }>('/api/admin/setup/logs?limit=50'),
       ]);
       setStatus(st);
-      apiFetch<{ configured: boolean }>('/api/asistente/status')
-        .then((r) => setGeminiConfigured(Boolean(r.configured)))
-        .catch(() => {});
       setDrives(dr.drives);
       setLogs(lg.logs);
       if (st.fuse.configuredPath) {
@@ -737,105 +732,8 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
         </div>
       )}
 
-      {/* Tarjeta Asistente Gemini API Key (Chat personalizado + Importador de Planillas) */}
-      <div className="siga-card space-y-3 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-display text-base font-bold">
-                Asistente Gemini — Token de API (.env)
-              </h3>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                  geminiConfigured
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
-                }`}
-              >
-                {geminiConfigured ? 'Activo (token configurado)' : 'Oculto (sin token)'}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Pegá tu API Key gratuita de Google AI Studio acá (se guarda automáticamente en{' '}
-              <code className="font-mono">.env</code>, ignorado por Git) para activar el{' '}
-              <strong>Asistente Gemini personalizado</strong> y el importador inteligente de planillas en{' '}
-              <code className="font-mono">#/seed</code>. Sin token, el asistente permanece oculto.
-            </p>
-          </div>
-          <a
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] px-3 py-1.5 text-xs font-bold text-[var(--accent)] hover:border-[var(--accent)]"
-          >
-            Obtener API Key gratis <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        </div>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!geminiKeyInput.trim()) return;
-            setSavingGemini(true);
-            try {
-              await apiFetch('/api/admin/setup/gemini-key', {
-                method: 'POST',
-                body: JSON.stringify({ apiKey: geminiKeyInput.trim() }),
-              });
-              setGeminiConfigured(true);
-              setGeminiKeyInput('');
-              window.dispatchEvent(new Event('siga820:gemini-config-changed'));
-              notify('GEMINI_API_KEY guardada en .env. Asistente Gemini activo.', 'success');
-            } catch (err) {
-              notify(err instanceof Error ? err.message : 'Error guardando GEMINI_API_KEY', 'error');
-            } finally {
-              setSavingGemini(false);
-            }
-          }}
-          className="flex flex-wrap items-center gap-2"
-        >
-          <input
-            type="password"
-            value={geminiKeyInput}
-            onChange={(e) => setGeminiKeyInput(e.target.value)}
-            placeholder={
-              geminiConfigured
-                ? 'GEMINI_API_KEY ya configurada (pegá otra para reemplazar)'
-                : 'AIzaSy...'
-            }
-            className="min-w-[240px] flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono text-xs"
-          />
-          <button
-            type="submit"
-            disabled={savingGemini || geminiKeyInput.trim().length < 10}
-            className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white disabled:opacity-45 dark:bg-[#0D9488]"
-          >
-            {savingGemini ? 'Guardando...' : geminiConfigured ? 'Actualizar token' : 'Guardar token'}
-          </button>
-          {geminiConfigured && (
-            <button
-              type="button"
-              disabled={savingGemini}
-              onClick={async () => {
-                setSavingGemini(true);
-                try {
-                  await apiFetch('/api/admin/setup/gemini-key', { method: 'DELETE' });
-                  setGeminiConfigured(false);
-                  window.dispatchEvent(new Event('siga820:gemini-config-changed'));
-                  notify('Token de Gemini eliminado de .env. El asistente quedó oculto.', 'info');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Error quitando GEMINI_API_KEY', 'error');
-                } finally {
-                  setSavingGemini(false);
-                }
-              }}
-              className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-500/20 disabled:opacity-45 dark:text-rose-300"
-            >
-              Quitar token
-            </button>
-          )}
-        </form>
-      </div>
+      {/* Panel completo de Asistente Gemini: Token, Modelos Free Tier, Uso y Suite de Tests */}
+      <AdminGeminiPanel notify={notify} />
     </div>
   );
 }

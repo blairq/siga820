@@ -623,6 +623,48 @@ async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
       `CREATE INDEX IF NOT EXISTS idx_asist_msg_conv ON asistente_mensajes(conversacion_id, id ASC)`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS asistente_uso_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        usuario_id INTEGER,
+        modelo TEXT NOT NULL,
+        origen TEXT NOT NULL DEFAULT 'chat',
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
+}
+
+async function logAsistenteUsage(
+  db: Env['DB'],
+  usuarioId: number | null,
+  modelo: string,
+  origen: string,
+  usage?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number },
+): Promise<void> {
+  try {
+    await ensureAsistenteTables(db);
+    await db
+      .prepare(
+        `INSERT INTO asistente_uso_log (usuario_id, modelo, origen, prompt_tokens, output_tokens, total_tokens)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        usuarioId,
+        modelo,
+        origen,
+        Number(usage?.promptTokenCount ?? 0),
+        Number(usage?.candidatesTokenCount ?? 0),
+        Number(usage?.totalTokenCount ?? 0),
+      )
+      .run();
+  } catch {
+    // Telemetría best-effort
+  }
 }
 
 const parsePlanillaSchema = z.object({
@@ -634,6 +676,20 @@ const parsePlanillaSchema = z.object({
   sampleRows: z.array(z.array(z.union([z.string(), z.number(), z.null()]))).max(20).optional(),
   rawText: z.string().max(60000).optional(),
   instruccionesExtra: z.string().max(1000).optional(),
+});
+
+const TEST_RED_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGO4o6ZGEmIY1TCqYfhqAAATqigQ9JeO5gAAAABJRU5ErkJggg==';
+
+const MODEL_ID_REGEX = /^(gemini|gemma)-[a-z0-9._-]{2,64}$/i;
+
+const saveGeminiModelSchema = z.object({
+  model: z.string().trim().regex(MODEL_ID_REGEX, 'ID de modelo Gemini inválido.'),
+});
+
+const geminiTestStepSchema = z.object({
+  model: z.string().trim().regex(MODEL_ID_REGEX).optional(),
+  step: z.enum(['conexion', 'json_planilla', 'imagen', 'herramientas_mcp', 'contexto_ram']),
 });
 
 const saveGeminiKeySchema = z.object({
@@ -1005,9 +1061,8 @@ export function registerAsistenteRoutes(
     const isReadOnly = eff.roles.length === 1 && eff.roles[0] === 'AUDITORIA';
 
     const requestedModel = parsed.data.model?.trim();
-    const allowedModelIds = new Set<string>(AVAILABLE_GEMINI_MODELS.map((m) => m.id));
     const model =
-      requestedModel && allowedModelIds.has(requestedModel)
+      requestedModel && MODEL_ID_REGEX.test(requestedModel)
         ? requestedModel
         : c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
 
@@ -1129,6 +1184,11 @@ Cómo comportarte como asistente personalizado de este usuario:
 
         const json = (await res.json().catch(() => null)) as {
           candidates?: Array<{ content?: { role?: string; parts?: GeminiPart[] } }>;
+          usageMetadata?: {
+            promptTokenCount?: number;
+            candidatesTokenCount?: number;
+            totalTokenCount?: number;
+          };
           error?: { message?: string };
         } | null;
 
@@ -1137,6 +1197,10 @@ Cómo comportarte como asistente personalizado de este usuario:
             { error: json?.error?.message || `Error HTTP ${res.status} al consultar Gemini.` },
             502,
           );
+        }
+
+        if (json?.usageMetadata) {
+          await logAsistenteUsage(c.env.DB, user.userId, model, 'chat', json.usageMetadata);
         }
 
         const modelParts = json?.candidates?.[0]?.content?.parts ?? [];
@@ -1304,6 +1368,475 @@ Cómo comportarte como asistente personalizado de este usuario:
     }
     await c.env.SYSTEM_OPS.saveGeminiApiKey('');
     return c.json({ ok: true, configured: false });
+  });
+
+  // POST /api/admin/setup/gemini-model — Permite al Administrador elegir el modelo activo en .env
+  app.post('/api/admin/setup/gemini-model', requireRoles(['ADMIN']), async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = saveGeminiModelSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'ID de modelo inválido.' }, 400);
+    }
+    if (!c.env.SYSTEM_OPS?.saveGeminiModel) {
+      return c.json(
+        {
+          error:
+            'En Cloudflare Workers configurá GEMINI_MODEL en wrangler.toml o con wrangler secret.',
+        },
+        400,
+      );
+    }
+    await c.env.SYSTEM_OPS.saveGeminiModel(parsed.data.model);
+    return c.json({ ok: true, model: parsed.data.model });
+  });
+
+  // GET /api/admin/setup/gemini-models — Consulta modelos en vivo disponibles para la API Key + uso local
+  app.get('/api/admin/setup/gemini-models', requireRoles(['ADMIN']), async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const apiKey = c.env.GEMINI_API_KEY?.trim();
+    const activeModel = c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+
+    // Estadísticas locales reales de uso registradas por SIGA 820 (hoy y últimos 30 días)
+    const [usoHoy, uso30d, usoPorModelo] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS consultas,
+                COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                COALESCE(SUM(total_tokens), 0) AS total_tokens
+         FROM asistente_uso_log
+         WHERE date(created_at) = date('now')`,
+      ).first<{ consultas: number; prompt_tokens: number; output_tokens: number; total_tokens: number }>(),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS consultas,
+                COALESCE(SUM(total_tokens), 0) AS total_tokens
+         FROM asistente_uso_log
+         WHERE created_at >= datetime('now', '-30 days')`,
+      ).first<{ consultas: number; total_tokens: number }>(),
+      c.env.DB.prepare(
+        `SELECT modelo, COUNT(*) AS consultas, COALESCE(SUM(total_tokens), 0) AS total_tokens
+         FROM asistente_uso_log
+         WHERE created_at >= datetime('now', '-30 days')
+         GROUP BY modelo
+         ORDER BY consultas DESC
+         LIMIT 8`,
+      ).all<{ modelo: string; consultas: number; total_tokens: number }>(),
+    ]);
+
+    const usoLocal = {
+      hoy: {
+        consultas: Number(usoHoy?.consultas ?? 0),
+        promptTokens: Number(usoHoy?.prompt_tokens ?? 0),
+        outputTokens: Number(usoHoy?.output_tokens ?? 0),
+        totalTokens: Number(usoHoy?.total_tokens ?? 0),
+      },
+      ultimos30Dias: {
+        consultas: Number(uso30d?.consultas ?? 0),
+        totalTokens: Number(uso30d?.total_tokens ?? 0),
+      },
+      porModelo: (usoPorModelo.results ?? []).map((r) => ({
+        modelo: r.modelo,
+        consultas: Number(r.consultas),
+        totalTokens: Number(r.total_tokens),
+      })),
+      usageDashboardUrl: 'https://aistudio.google.com/usage',
+      notaCuota:
+        'Google AI Studio no expone el saldo restante por API pública; arriba ves el consumo exacto registrado por SIGA 820 y podés abrir el panel oficial de cuotas con un clic.',
+    };
+
+    if (!apiKey) {
+      return c.json({
+        configured: false,
+        activeModel,
+        models: [],
+        usoLocal,
+      });
+    }
+
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      );
+      const json = (await res.json().catch(() => null)) as {
+        models?: Array<{
+          name: string;
+          displayName?: string;
+          description?: string;
+          inputTokenLimit?: number;
+          outputTokenLimit?: number;
+          supportedGenerationMethods?: string[];
+        }>;
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok) {
+        return c.json(
+          {
+            configured: true,
+            activeModel,
+            models: [],
+            usoLocal,
+            error: json?.error?.message || `Error HTTP ${res.status} consultando modelos en Google.`,
+          },
+          502,
+        );
+      }
+
+      const EXCLUDE_PATTERNS = [
+        /tts/i,
+        /image/i,
+        /banana/i,
+        /transcribe/i,
+        /lyria/i,
+        /robotics/i,
+        /computer-use/i,
+        /omni/i,
+        /antigravity/i,
+        /embedding/i,
+        /aqa/i,
+        /^gemini-2\.5-/i, // Retirados para claves nuevas de AI Studio
+      ];
+
+      const rawModels = (json?.models ?? []).filter((m) => {
+        const id = m.name.replace(/^models\//, '');
+        const methods = m.supportedGenerationMethods ?? [];
+        if (!methods.includes('generateContent')) return false;
+        if (!MODEL_ID_REGEX.test(id)) return false;
+        return !EXCLUDE_PATTERNS.some((rx) => rx.test(id));
+      });
+
+      const classifyModel = (id: string) => {
+        const lower = id.toLowerCase();
+        const isLite = lower.includes('lite');
+        const isPro = lower.includes('pro');
+        const isGemma = lower.startsWith('gemma-');
+        const is35Plus = /gemini-3\.[5-9]|gemini-4-|gemini-flash-latest/i.test(id);
+        const recomendado =
+          id === 'gemini-3.5-flash' || id === 'gemini-3.5-flash-lite' || id === 'gemini-3.8-flash';
+        const gratuito = true; // Accesible bajo Free Tier de Google AI Studio (con límites RPM/RPD)
+        const cupoReferencia = isGemma
+          ? 'Gratis (modelo abierto · Free Tier AI Studio)'
+          : isLite
+            ? 'Gratis (Free Tier · mayor cupo diario y menor latencia)'
+            : isPro
+              ? 'Gratis limitado (Free Tier · menor cupo diario, mayor razonamiento)'
+              : is35Plus
+                ? 'Gratis (Free Tier AI Studio · equilibrio velocidad/calidad)'
+                : 'Gratis (Free Tier AI Studio)';
+        const prioridad =
+          id === 'gemini-3.5-flash'
+            ? 1
+            : id === 'gemini-3.5-flash-lite'
+              ? 2
+              : id === 'gemini-3.8-flash'
+                ? 3
+                : id === 'gemini-3.7-flash'
+                  ? 4
+                  : id === 'gemini-3.6-flash'
+                    ? 5
+                    : id === 'gemini-pro-latest'
+                      ? 6
+                      : id === 'gemini-flash-latest'
+                        ? 7
+                        : isGemma
+                          ? 20
+                          : 12;
+        return {
+          recomendado,
+          gratuito,
+          cupoReferencia,
+          soportaImagen: !isGemma || lower.includes('gemma-4'),
+          soportaHerramientas: !isGemma,
+          prioridad,
+        };
+      };
+
+      const models = rawModels
+        .map((m) => {
+          const id = m.name.replace(/^models\//, '');
+          const meta = classifyModel(id);
+          return {
+            id,
+            nombre: m.displayName || id,
+            descripcion: m.description || '',
+            inputTokenLimit: m.inputTokenLimit ?? null,
+            outputTokenLimit: m.outputTokenLimit ?? null,
+            gratuito: meta.gratuito,
+            recomendado: meta.recomendado,
+            cupoReferencia: meta.cupoReferencia,
+            soportaImagen: meta.soportaImagen,
+            soportaHerramientas: meta.soportaHerramientas,
+            _prioridad: meta.prioridad,
+          };
+        })
+        .sort((a, b) => a._prioridad - b._prioridad || a.id.localeCompare(b.id))
+        .map(({ _prioridad: _p, ...rest }) => rest);
+
+      return c.json({
+        configured: true,
+        activeModel,
+        models,
+        usoLocal,
+      });
+    } catch (err) {
+      return c.json(
+        {
+          configured: true,
+          activeModel,
+          models: [],
+          usoLocal,
+          error: err instanceof Error ? err.message : 'Error consultando modelos en Google.',
+        },
+        502,
+      );
+    }
+  });
+
+  // POST /api/admin/setup/gemini-test — Ejecuta un paso de la suite de diagnóstico del modelo
+  app.post('/api/admin/setup/gemini-test', requireRoles(['ADMIN']), async (c) => {
+    const apiKey = c.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return c.json({ ok: false, error: 'Falta configurar GEMINI_API_KEY.' }, 400);
+    }
+    const body = await c.req.json().catch(() => null);
+    const parsed = geminiTestStepSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Parámetros de test inválidos.' }, 400);
+    }
+
+    const user = c.get('user')!;
+    const model = parsed.data.model?.trim() || c.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+    const step = parsed.data.step;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const t0 = Date.now();
+
+    let payload: Record<string, unknown>;
+    if (step === 'conexion') {
+      payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Respondé exactamente: SIGA820_OK' }],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      };
+    } else if (step === 'json_planilla') {
+      payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text:
+                  'Analizá los encabezados de esta planilla escolar: ["DNI","Apellido y Nombre","Nota Final"]. ' +
+                  'Devolvé ÚNICAMENTE JSON válido con formato {"dniCol":0,"nombreCol":1,"notaCol":2}.',
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+      };
+    } else if (step === 'imagen') {
+      payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: 'image/png',
+                  data: TEST_RED_PNG_BASE64,
+                },
+              },
+              {
+                text: '¿De qué color sólido es esta imagen? Respondé en una sola palabra en español.',
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      };
+    } else if (step === 'herramientas_mcp') {
+      payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Buscá qué acciones MCP existen para listar las aulas del instituto.' }],
+          },
+        ],
+        tools: [
+          {
+            functionDeclarations: [
+              {
+                name: 'buscar_acciones_mcp',
+                description: 'Busca herramientas MCP disponibles en SIGA 820.',
+                parameters: {
+                  type: 'OBJECT',
+                  properties: {
+                    consulta: { type: 'STRING', description: 'Palabra clave' },
+                  },
+                  required: ['consulta'],
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      };
+    } else {
+      // contexto_ram
+      payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text:
+                  'Según el RAM de Chubut, una materia con nota 8 en cursada promocionable se promociona (>=7) y con nota 5 queda regular (>=4). ' +
+                  'Respondé en una sola línea breve qué condición corresponde a nota 8.',
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      };
+    }
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const durationMs = Date.now() - t0;
+      const json = (await res.json().catch(() => null)) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              text?: string;
+              functionCall?: { name: string; args?: Record<string, unknown> };
+            }>;
+          };
+        }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          totalTokenCount?: number;
+        };
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok) {
+        return c.json({
+          ok: false,
+          step,
+          model,
+          durationMs,
+          tokens: 0,
+          detail: json?.error?.message || `Error HTTP ${res.status}`,
+        });
+      }
+
+      await logAsistenteUsage(c.env.DB, user.userId, model, `test:${step}`, json?.usageMetadata);
+      const tokens = Number(json?.usageMetadata?.totalTokenCount ?? 0);
+      const parts = json?.candidates?.[0]?.content?.parts ?? [];
+      const textOut = parts
+        .map((p) => p.text ?? '')
+        .join(' ')
+        .trim();
+      const fnCalls = parts.filter((p) => Boolean(p.functionCall));
+
+      if (step === 'conexion') {
+        const ok = textOut.length > 0;
+        return c.json({
+          ok,
+          step,
+          model,
+          durationMs,
+          tokens,
+          detail: ok ? `Respuesta recibida: "${textOut.slice(0, 60)}"` : 'Respuesta vacía',
+        });
+      }
+
+      if (step === 'json_planilla') {
+        try {
+          const cleaned = textOut.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
+          const obj = JSON.parse(cleaned) as Record<string, unknown>;
+          const ok = obj.dniCol === 0 && obj.notaCol === 2;
+          return c.json({
+            ok,
+            step,
+            model,
+            durationMs,
+            tokens,
+            detail: ok
+              ? `JSON válido detectado: dniCol=0, nombreCol=${String(obj.nombreCol)}, notaCol=2`
+              : `JSON inesperado: ${cleaned.slice(0, 80)}`,
+          });
+        } catch {
+          return c.json({
+            ok: false,
+            step,
+            model,
+            durationMs,
+            tokens,
+            detail: `No devolvió JSON válido: "${textOut.slice(0, 80)}"`,
+          });
+        }
+      }
+
+      if (step === 'imagen') {
+        const norm = textOut.toLowerCase();
+        const ok = /roj|carmes|colorad|red|bermell/.test(norm);
+        return c.json({
+          ok,
+          step,
+          model,
+          durationMs,
+          tokens,
+          detail: ok
+            ? `Color de imagen PNG reconocido correctamente: "${textOut.slice(0, 40)}"`
+            : `Respuesta multimodal inesperada: "${textOut.slice(0, 60)}"`,
+        });
+      }
+
+      if (step === 'herramientas_mcp') {
+        const called = fnCalls.find((p) => p.functionCall?.name === 'buscar_acciones_mcp');
+        const ok = Boolean(called);
+        return c.json({
+          ok,
+          step,
+          model,
+          durationMs,
+          tokens,
+          detail: ok
+            ? `Invocó buscar_acciones_mcp(${JSON.stringify(called?.functionCall?.args ?? {})})`
+            : `No invocó la herramienta MCP (respondió texto: "${textOut.slice(0, 60)}")`,
+        });
+      }
+
+      // contexto_ram
+      const ok = /promocion/i.test(textOut);
+      return c.json({
+        ok,
+        step,
+        model,
+        durationMs,
+        tokens,
+        detail: ok
+          ? `Interpretación correcta: "${textOut.slice(0, 90)}"`
+          : `Respuesta inesperada: "${textOut.slice(0, 90)}"`,
+      });
+    } catch (err) {
+      return c.json({
+        ok: false,
+        step,
+        model,
+        durationMs: Date.now() - t0,
+        tokens: 0,
+        detail: err instanceof Error ? err.message : 'Error de red consultando Gemini.',
+      });
+    }
   });
 
   app.post(

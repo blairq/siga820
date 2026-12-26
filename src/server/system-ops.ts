@@ -32,6 +32,7 @@ interface NodeSystemOpsConfig {
   onBucketUpdated: (bucket: R2Bucket | undefined) => void;
   onGoogleOAuthUpdated?: (clientId: string, clientSecret: string) => void;
   onGeminiApiKeyUpdated?: (apiKey: string) => void;
+  onGeminiModelUpdated?: (model: string) => void;
 }
 
 function testDirWritable(dirPath: string): { exists: boolean; writable: boolean; error?: string } {
@@ -464,6 +465,14 @@ export function createNodeSystemOps(config: NodeSystemOpsConfig): SystemOpsAdapt
     return { ok: true };
   }
 
+  async function saveGeminiModel(model: string) {
+    const cleaned = model.trim();
+    upsertEnvFileKey(config.rootDir, '.env', 'GEMINI_MODEL', cleaned);
+    config.onGeminiModelUpdated?.(cleaned);
+    writeSystemLog('info', 'GEMINI_MODEL_SAVED', { model: cleaned, file: '.env' });
+    return { ok: true };
+  }
+
   return {
     runtime: 'node-workspace',
     getFuseStatus,
@@ -473,6 +482,7 @@ export function createNodeSystemOps(config: NodeSystemOpsConfig): SystemOpsAdapt
     cleanupTempFiles,
     saveGoogleOAuthCredentials,
     saveGeminiApiKey,
+    saveGeminiModel,
     writeSystemLog,
     readSystemLogs,
   };
