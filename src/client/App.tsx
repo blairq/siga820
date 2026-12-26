@@ -422,8 +422,8 @@ export function App() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       {/* Desktop Sidebar */}
-      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[var(--border)] bg-[var(--surface)] lg:flex">
-        <div className="flex items-center gap-3 border-b border-[var(--border)] px-5 py-4">
+      <aside className="no-print fixed inset-y-0 left-0 z-30 hidden h-screen w-64 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--surface)] lg:flex">
+        <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-5 py-4">
           <img
             src="/assets/iset820-emblem.jpg"
             alt="ISET N° 820"
@@ -439,7 +439,7 @@ export function App() {
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto p-3">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
@@ -463,7 +463,7 @@ export function App() {
 
         {/* Quick demo role switcher */}
         {authMode === 'demo' && demoUsers.length > 0 && (
-          <div className="border-t border-[var(--border)] p-3">
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3">
             <p className="mb-1.5 px-2 font-mono text-[11px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
               Cambiar rol demo
             </p>
@@ -481,7 +481,7 @@ export function App() {
           </div>
         )}
 
-        <div className="border-t border-[var(--border)] p-3">
+        <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3">
           <div className="mb-2 px-2">
             <p className="truncate text-xs font-bold">{user.nombre}</p>
             <p className="truncate font-mono text-[11px] text-[var(--text-muted)]">{user.email}</p>
@@ -498,10 +498,12 @@ export function App() {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center justify-center rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+              className="flex items-center justify-center gap-1 rounded-lg border border-rose-500/30 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
               aria-label="Cerrar sesión"
+              title="Cerrar sesión"
             >
               <LogOut className="h-3.5 w-3.5" />
+              <span>Salir</span>
             </button>
           </div>
         </div>
