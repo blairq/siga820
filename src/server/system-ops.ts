@@ -71,8 +71,14 @@ function looksLikeFuseOrCloudMount(targetPath: string): boolean {
   );
 }
 
-function upsertDevVarsKey(rootDir: string, key: string, value: string): void {
-  const varsPath = path.join(rootDir, '.dev.vars');
+function upsertEnvFileKey(
+  rootDir: string,
+  filename: string,
+  key: string,
+  value: string,
+): void {
+  const varsPath = path.join(rootDir, filename);
+  if (!value && !fs.existsSync(varsPath)) return;
   const lines = fs.existsSync(varsPath)
     ? fs.readFileSync(varsPath, 'utf-8').split(/\r?\n/)
     : ['# Variables locales de SIGA 820 (ignorado por git)'];
@@ -81,14 +87,22 @@ function upsertDevVarsKey(rootDir: string, key: string, value: string): void {
   const nextLines = lines.map((line) => {
     if (line.trim().startsWith(`${key}=`)) {
       replaced = true;
-      return `${key}="${value.replace(/"/g, '\\"')}"`;
+      return value ? `${key}="${value.replace(/"/g, '\\"')}"` : `${key}=`;
     }
     return line;
   });
-  if (!replaced) {
+  if (!replaced && value) {
     nextLines.push(`${key}="${value.replace(/"/g, '\\"')}"`);
   }
-  fs.writeFileSync(varsPath, `${nextLines.filter((l, i, arr) => i < arr.length - 1 || l !== '').join('\n')}\n`, 'utf-8');
+  fs.writeFileSync(
+    varsPath,
+    `${nextLines.filter((l, i, arr) => i < arr.length - 1 || l !== '').join('\n')}\n`,
+    'utf-8',
+  );
+}
+
+function upsertDevVarsKey(rootDir: string, key: string, value: string): void {
+  upsertEnvFileKey(rootDir, '.dev.vars', key, value);
 }
 
 function countAndOptionallyCleanTmp(
@@ -437,10 +451,15 @@ export function createNodeSystemOps(config: NodeSystemOpsConfig): SystemOpsAdapt
 
   async function saveGeminiApiKey(apiKey: string) {
     const cleaned = apiKey.trim();
-    upsertDevVarsKey(config.rootDir, 'GEMINI_API_KEY', cleaned);
+    upsertEnvFileKey(config.rootDir, '.env', 'GEMINI_API_KEY', cleaned);
+    if (!cleaned) {
+      // Si se quita el token, limpiarlo también de .dev.vars para que no reaparezca
+      upsertEnvFileKey(config.rootDir, '.dev.vars', 'GEMINI_API_KEY', '');
+    }
     config.onGeminiApiKeyUpdated?.(cleaned);
-    writeSystemLog('info', 'GEMINI_API_KEY_SAVED', {
-      keyPrefix: cleaned.slice(0, 8),
+    writeSystemLog('info', cleaned ? 'GEMINI_API_KEY_SAVED' : 'GEMINI_API_KEY_CLEARED', {
+      keyPrefix: cleaned ? cleaned.slice(0, 8) : '',
+      file: '.env',
     });
     return { ok: true };
   }

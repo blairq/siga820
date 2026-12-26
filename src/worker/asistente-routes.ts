@@ -1292,6 +1292,20 @@ Cómo comportarte como asistente personalizado de este usuario:
     return c.json({ ok: true, configured: true });
   });
 
+  app.delete('/api/admin/setup/gemini-key', requireRoles(['ADMIN']), async (c) => {
+    if (!c.env.SYSTEM_OPS?.saveGeminiApiKey) {
+      return c.json(
+        {
+          error:
+            'En Cloudflare Workers quitá la clave con: .venv/bin/npx wrangler secret delete GEMINI_API_KEY',
+        },
+        400,
+      );
+    }
+    await c.env.SYSTEM_OPS.saveGeminiApiKey('');
+    return c.json({ ok: true, configured: false });
+  });
+
   app.post(
     '/api/asistente/parse-planilla',
     requireAnyPermission(['sistema:seed_y_backup', 'estudiantes:gestionar', 'calificaciones:cargar']),

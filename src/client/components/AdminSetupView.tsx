@@ -737,16 +737,29 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
         </div>
       )}
 
-      {/* Tarjeta Asistente Gemini API Key (para Importador de Planillas Excel/CSV) */}
+      {/* Tarjeta Asistente Gemini API Key (Chat personalizado + Importador de Planillas) */}
       <div className="siga-card space-y-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-base font-bold">
-              Asistente Gemini — Importador Inteligente de Planillas (.xlsx / .csv)
-            </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              Obtené una API Key gratuita en Google AI Studio y pegala acá para habilitar la carga inteligente con Gemini en{' '}
-              <code className="font-mono">#/seed</code>.
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-display text-base font-bold">
+                Asistente Gemini — Token de API (.env)
+              </h3>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  geminiConfigured
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                {geminiConfigured ? 'Activo (token configurado)' : 'Oculto (sin token)'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Pegá tu API Key gratuita de Google AI Studio acá (se guarda automáticamente en{' '}
+              <code className="font-mono">.env</code>, ignorado por Git) para activar el{' '}
+              <strong>Asistente Gemini personalizado</strong> y el importador inteligente de planillas en{' '}
+              <code className="font-mono">#/seed</code>. Sin token, el asistente permanece oculto.
             </p>
           </div>
           <a
@@ -772,7 +785,7 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
               setGeminiConfigured(true);
               setGeminiKeyInput('');
               window.dispatchEvent(new Event('siga820:gemini-config-changed'));
-              notify('GEMINI_API_KEY guardada en .dev.vars. Asistente Gemini activo.', 'success');
+              notify('GEMINI_API_KEY guardada en .env. Asistente Gemini activo.', 'success');
             } catch (err) {
               notify(err instanceof Error ? err.message : 'Error guardando GEMINI_API_KEY', 'error');
             } finally {
@@ -797,8 +810,30 @@ export function AdminSetupView({ notify, onStatusChange }: Props) {
             disabled={savingGemini || geminiKeyInput.trim().length < 10}
             className="rounded-xl bg-[#0F2744] px-4 py-2 text-xs font-bold text-white disabled:opacity-45 dark:bg-[#0D9488]"
           >
-            {savingGemini ? 'Guardando...' : geminiConfigured ? 'Actualizar clave' : 'Guardar GEMINI_API_KEY'}
+            {savingGemini ? 'Guardando...' : geminiConfigured ? 'Actualizar token' : 'Guardar token'}
           </button>
+          {geminiConfigured && (
+            <button
+              type="button"
+              disabled={savingGemini}
+              onClick={async () => {
+                setSavingGemini(true);
+                try {
+                  await apiFetch('/api/admin/setup/gemini-key', { method: 'DELETE' });
+                  setGeminiConfigured(false);
+                  window.dispatchEvent(new Event('siga820:gemini-config-changed'));
+                  notify('Token de Gemini eliminado de .env. El asistente quedó oculto.', 'info');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Error quitando GEMINI_API_KEY', 'error');
+                } finally {
+                  setSavingGemini(false);
+                }
+              }}
+              className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-500/20 disabled:opacity-45 dark:text-rose-300"
+            >
+              Quitar token
+            </button>
+          )}
         </form>
       </div>
     </div>
