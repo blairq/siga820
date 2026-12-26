@@ -78,6 +78,11 @@ export interface Calificacion {
   seq?: number;
   resolucionEquivalencia?: string | null;
   observaciones?: string | null;
+  /** Snapshot inmutable de la normativa RAM vigente al momento de calificar. */
+  ramNormativa?: string | null;
+  ramNotaMinAprobacion?: number | null;
+  /** Veredicto histórico congelado (true = acreditó aprobación bajo el RAM de esa época). */
+  ramAcreditaAprobacion?: boolean | null;
 }
 
 export type EstadoMateria = 'APROBADA' | 'REGULAR' | 'DESAPROBADA' | 'PENDIENTE';

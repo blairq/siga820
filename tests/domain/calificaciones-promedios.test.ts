@@ -164,4 +164,35 @@ describe('generarTextoConstancia — redacción legal ISET N° 820', () => {
       }),
     ).toThrow();
   });
+
+  it('preserves frozen historical RAM approval snapshot in promedios and reports even if scales change later', () => {
+    const historialHistorico = [
+      {
+        materiaNumero: 1,
+        instancia: 'FINAL' as const,
+        condicion: 'Final' as const,
+        nota: 5,
+        ausente: false,
+        fecha: '2024-12-10',
+        ramNormativa: 'RAM Res. MECH 640/14',
+        ramNotaMinAprobacion: 4,
+        ramAcreditaAprobacion: true,
+      },
+      {
+        // Nota de cursada (regularidad): habilita a rendir final pero NO computa en el promedio definitivo
+        materiaNumero: 2,
+        instancia: 'CURSADA' as const,
+        condicion: 'Cursada' as const,
+        nota: 6,
+        ausente: false,
+        fecha: '2025-11-20',
+        ramNormativa: 'RAM Res. MECH 640/14',
+        ramNotaMinAprobacion: 4,
+        ramAcreditaAprobacion: false,
+      },
+    ];
+    const prom = calcularPromedio(historialHistorico);
+    expect(prom.materiasAprobadas).toBe(1);
+    expect(prom.promedio).toBe(5);
+  });
 });

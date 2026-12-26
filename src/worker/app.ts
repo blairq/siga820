@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import {
+  buildRamSnapshotForCondicion,
   calcularPromedio,
   evaluarCorrelatividades,
   evaluarPlanCompleto,
@@ -358,6 +359,9 @@ interface DbCalificacionJoinRow {
   origen: string;
   cargada_por: number | null;
   created_at: string;
+  ram_normativa?: string | null;
+  ram_nota_min_aprobacion?: number | null;
+  ram_acredita_aprobacion?: number | null;
 }
 
 function dbCalToDomain(row: DbCalificacionJoinRow): DomainCalificacion {
@@ -372,6 +376,17 @@ function dbCalToDomain(row: DbCalificacionJoinRow): DomainCalificacion {
     createdAt: row.created_at,
     resolucionEquivalencia: row.resolucion_equivalencia,
     observaciones: row.observaciones,
+    ramNormativa: row.ram_normativa ?? null,
+    ramNotaMinAprobacion:
+      row.ram_nota_min_aprobacion !== undefined && row.ram_nota_min_aprobacion !== null
+        ? Number(row.ram_nota_min_aprobacion)
+        : null,
+    ramAcreditaAprobacion:
+      row.ram_acredita_aprobacion === 1
+        ? true
+        : row.ram_acredita_aprobacion === 0
+          ? false
+          : null,
   };
 }
 
@@ -2383,13 +2398,15 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
       }
 
       const norm = validacion.normalizado;
+      const ramSnap = buildRamSnapshotForCondicion(norm.condicion);
       const fechaFinal = d.fecha && isValidIsoDate(d.fecha) ? d.fecha : todayIsoDate();
 
       const ins = await c.env.DB.prepare(
         `INSERT INTO calificaciones
          (estudiante_id, inscripcion_carrera_id, plan_id, materia_id, instancia, condicion,
-          nota, ausente, fecha, libro_folio, resolucion_equivalencia, observaciones, origen, cargada_por)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SISTEMA', ?)`,
+          nota, ausente, fecha, libro_folio, resolucion_equivalencia, observaciones, origen, cargada_por,
+          ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SISTEMA', ?, ?, ?, ?)`,
       )
         .bind(
           d.estudianteId,
@@ -2405,6 +2422,9 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
           norm.resolucionEquivalencia,
           d.observaciones ?? null,
           user.userId,
+          ramSnap.ramNormativa,
+          ramSnap.ramNotaMinAprobacion,
+          ramSnap.ramAcreditaAprobacion ? 1 : 0,
         )
         .run();
 

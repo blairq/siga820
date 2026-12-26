@@ -161,14 +161,26 @@ export function ordenarCalificaciones(calificaciones: readonly Calificacion[]): 
 
 /**
  * Indica si un registro individual acredita la aprobación definitiva de la unidad curricular.
+ * Si el registro guarda el snapshot histórico `ramAcreditaAprobacion` (congelado bajo el RAM
+ * vigente en la fecha del examen/cursada), ese veredicto prevalece sobre cualquier cambio futuro
+ * de la escala de aprobación.
  */
 export function esCalificacionAprobatoria(cal: Calificacion): boolean {
   if (cal.ausente) return false;
+  if (typeof cal.ramAcreditaAprobacion === 'boolean') {
+    return cal.ramAcreditaAprobacion;
+  }
   if (cal.condicion === 'Equivalencia') {
     return cal.nota === null || (cal.nota >= 4 && cal.nota <= 10);
   }
   if (CONDICIONES_APROBATORIAS.has(cal.condicion)) {
-    return cal.nota !== null && cal.nota >= 4 && cal.nota <= 10;
+    const minReq =
+      typeof cal.ramNotaMinAprobacion === 'number'
+        ? cal.ramNotaMinAprobacion
+        : cal.condicion === 'Promocionada'
+          ? 7
+          : 4;
+    return cal.nota !== null && cal.nota >= minReq && cal.nota <= 10;
   }
   return false;
 }

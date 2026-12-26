@@ -1,6 +1,10 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { validarCalificacionRAM, type CondicionCalificacion } from '../domain';
+import {
+  buildRamSnapshotForCondicion,
+  validarCalificacionRAM,
+  type CondicionCalificacion,
+} from '../domain';
 import {
   getEffectivePermissionsForRole,
   requireAuth,
@@ -877,12 +881,16 @@ export function registerMesasActasRoutes(
     const libroFolio =
       mesa.libro || mesa.folio ? `L:${mesa.libro ?? '-'} F:${mesa.folio ?? '-'}` : null;
 
-    // 1. Insertar calificación inmutable (append-only)
+    // Snapshot inmutable de la condición RAM vigente al momento del examen
+    const ramSnap = buildRamSnapshotForCondicion(ramCheck.normalizado.condicion);
+
+    // 1. Insertar calificación inmutable (append-only) con snapshot RAM congelado
     const calIns = await c.env.DB.prepare(
       `INSERT INTO calificaciones (
          estudiante_id, inscripcion_carrera_id, plan_id, materia_id,
-         instancia, condicion, nota, ausente, fecha, libro_folio, observaciones, origen, cargada_por
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SISTEMA', ?)`,
+         instancia, condicion, nota, ausente, fecha, libro_folio, observaciones, origen, cargada_por,
+         ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SISTEMA', ?, ?, ?, ?)`,
     )
       .bind(
         d.estudianteId,
@@ -897,6 +905,9 @@ export function registerMesasActasRoutes(
         libroFolio,
         d.observaciones ?? null,
         user.userId,
+        ramSnap.ramNormativa,
+        ramSnap.ramNotaMinAprobacion,
+        ramSnap.ramAcreditaAprobacion ? 1 : 0,
       )
       .run();
     const calificacionId = Number(calIns.meta.last_row_id);
@@ -914,12 +925,13 @@ export function registerMesasActasRoutes(
         .run();
     }
 
-    // 3. Guardar vínculo directo mesa_final_resultados
+    // 3. Guardar vínculo directo mesa_final_resultados (congelando también el snapshot RAM)
     await c.env.DB.prepare(
       `INSERT INTO mesa_final_resultados (
          mesa_final_id, estudiante_id, inscripcion_final_id, calificacion_id,
-         asistencia, nota, condicion, observaciones, cargado_por, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         asistencia, nota, condicion, observaciones, cargado_por,
+         ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
        ON CONFLICT(mesa_final_id, estudiante_id) DO UPDATE SET
          calificacion_id = excluded.calificacion_id,
          asistencia = excluded.asistencia,
@@ -927,6 +939,9 @@ export function registerMesasActasRoutes(
          condicion = excluded.condicion,
          observaciones = excluded.observaciones,
          cargado_por = excluded.cargado_por,
+         ram_normativa = excluded.ram_normativa,
+         ram_nota_min_aprobacion = excluded.ram_nota_min_aprobacion,
+         ram_acredita_aprobacion = excluded.ram_acredita_aprobacion,
          updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')`,
     )
       .bind(
@@ -939,6 +954,9 @@ export function registerMesasActasRoutes(
         ramCheck.normalizado.condicion,
         d.observaciones ?? null,
         user.userId,
+        ramSnap.ramNormativa,
+        ramSnap.ramNotaMinAprobacion,
+        ramSnap.ramAcreditaAprobacion ? 1 : 0,
       )
       .run();
 

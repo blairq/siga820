@@ -50,6 +50,30 @@ function instanciaPorDefecto(condicion: CondicionCalificacion): InstanciaCalific
   }
 }
 
+export const RAM_NORMATIVA_VIGENTE = 'RAM Res. MECH 640/14';
+
+export function buildRamSnapshotForCondicion(condicion: CondicionCalificacion): {
+  ramNormativa: string;
+  ramNotaMinAprobacion: number | null;
+  ramAcreditaAprobacion: boolean;
+} {
+  switch (condicion) {
+    case 'Promocionada':
+      return { ramNormativa: RAM_NORMATIVA_VIGENTE, ramNotaMinAprobacion: 7, ramAcreditaAprobacion: true };
+    case 'Final':
+    case 'Libre':
+      return { ramNormativa: RAM_NORMATIVA_VIGENTE, ramNotaMinAprobacion: 4, ramAcreditaAprobacion: true };
+    case 'Equivalencia':
+      return { ramNormativa: RAM_NORMATIVA_VIGENTE, ramNotaMinAprobacion: 4, ramAcreditaAprobacion: true };
+    case 'Cursada':
+      return { ramNormativa: RAM_NORMATIVA_VIGENTE, ramNotaMinAprobacion: 4, ramAcreditaAprobacion: false };
+    case 'Desaprobada':
+    case 'Ausente':
+    default:
+      return { ramNormativa: RAM_NORMATIVA_VIGENTE, ramNotaMinAprobacion: 4, ramAcreditaAprobacion: false };
+  }
+}
+
 /**
  * Valida una calificación contra las reglas RAM (Res. MECH 640/14).
  * Devuelve errores claros en español ante cualquier combinación contradictoria o fuera de rango.
