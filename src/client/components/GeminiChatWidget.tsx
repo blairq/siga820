@@ -267,7 +267,16 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   const [open, setOpen] = useState(isPage);
   const [expandedModal, setExpandedModal] = useState(false);
   const [status, setStatus] = useState<AsistenteStatus | null>(null);
-  const [conversacionId, setConversacionId] = useState<number | null>(null);
+  const [conversacionId, setConversacionId] = useState<number | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(`siga820-asist-conv-${user.id}`);
+      const n = saved ? Number(saved) : NaN;
+      return Number.isInteger(n) && n > 0 ? n : null;
+    } catch {
+      return null;
+    }
+  });
+  const [backgroundRunning, setBackgroundRunning] = useState(false);
   const [conversaciones, setConversaciones] = useState<ConvSummary[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -330,9 +339,62 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   }, [user.id]);
 
   useEffect(() => {
+    try {
+      if (conversacionId) {
+        sessionStorage.setItem(`siga820-asist-conv-${user.id}`, String(conversacionId));
+      } else {
+        sessionStorage.removeItem(`siga820-asist-conv-${user.id}`);
+      }
+    } catch {
+      // ignore
+    }
+  }, [conversacionId, user.id]);
+
+  // Restaurar conversación activa tras recargar la página (F5) y sondear si seguía procesando en el servidor
+  useEffect(() => {
     if ((!open && !isPage) || !status?.configured) return;
-    void loadConversaciones();
+    let cancelled = false;
+    (async () => {
+      await loadConversaciones();
+      if (cancelled) return;
+      if (conversacionId && messages.length === 0) {
+        try {
+          const res = await apiFetch<{
+            conversacion: { id: number; titulo: string; procesando?: boolean };
+            mensajes: ChatMsg[];
+          }>(`/api/asistente/conversaciones/${conversacionId}`);
+          if (cancelled) return;
+          setMessages(res.mensajes ?? []);
+          setBackgroundRunning(Boolean(res.conversacion?.procesando));
+        } catch {
+          // Si la conversación fue borrada, limpiamos
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [open, isPage, status?.configured, user.id]);
+
+  useEffect(() => {
+    if (!backgroundRunning || !conversacionId) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch<{
+          conversacion: { id: number; procesando?: boolean };
+          mensajes: ChatMsg[];
+        }>(`/api/asistente/conversaciones/${conversacionId}`);
+        setMessages(res.mensajes ?? []);
+        if (!res.conversacion?.procesando) {
+          setBackgroundRunning(false);
+          void loadConversaciones();
+        }
+      } catch {
+        setBackgroundRunning(false);
+      }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [backgroundRunning, conversacionId]);
 
   useEffect(() => {
     if ((open || isPage) && !showHistory) {
@@ -372,11 +434,12 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
     setErrorMsg(null);
     try {
       const res = await apiFetch<{
-        conversacion: { id: number; titulo: string };
+        conversacion: { id: number; titulo: string; procesando?: boolean };
         mensajes: ChatMsg[];
       }>(`/api/asistente/conversaciones/${id}`);
       setConversacionId(res.conversacion.id);
       setMessages(res.mensajes ?? []);
+      setBackgroundRunning(Boolean(res.conversacion?.procesando));
       setShowHistory(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo cargar la conversación');
@@ -857,10 +920,12 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
         })
       )}
 
-      {sending && (
+      {(sending || backgroundRunning) && (
         <div className="inline-flex items-center gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--bg)] px-4 py-2.5 text-sm text-[var(--text-muted)]">
           <RefreshCw className="h-4 w-4 animate-spin text-[var(--accent)]" />
-          Buscando herramientas para contestarte...
+          {backgroundRunning && !sending
+            ? 'Retomando operación en curso en el servidor...'
+            : 'Buscando herramientas para contestarte...'}
         </div>
       )}
 

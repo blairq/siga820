@@ -576,6 +576,41 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_cargar_parciales_cursada',
+    description:
+      'Carga o actualiza en lote las notas de parciales, recuperatorios (1er Parcial, Recup. 1, 2do Parcial, Recup. 2), Nota Final y Libro/Folio/Fecha de cierre en la planilla de cursada de una cátedra. Permite cargar parciales en curso sin exigir nota final todavía.',
+    requiredScope: 'write:calificaciones',
+    writeTool: true,
+    inputSchema: {
+      type: 'object',
+      required: ['catedraId', 'items'],
+      properties: {
+        catedraId: { type: 'integer', description: 'ID de la cátedra (obtenido de siga_mis_catedras).' },
+        libroCursada: { type: 'string', description: 'Libro de cursada (opcional).' },
+        folioCursada: { type: 'string', description: 'Folio de cursada (opcional).' },
+        fechaCierreCursada: { type: 'string', description: 'Fecha YYYY-MM-DD (opcional).' },
+        items: {
+          type: 'array',
+          description: 'Lista de estudiantes con sus notas de parciales/recuperatorios/final (valores: "1"-"10", "Aus.", o null).',
+          items: {
+            type: 'object',
+            required: ['estudianteId'],
+            properties: {
+              estudianteId: { type: 'integer' },
+              parcial1: { type: 'string' },
+              recup1: { type: 'string' },
+              parcial2: { type: 'string' },
+              recup2: { type: 'string' },
+              notaFinal: { type: 'string' },
+              condicionFinal: { type: 'string' },
+              observaciones: { type: 'string' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
     name: 'siga_exportar_documento',
     description:
       'Genera un archivo descargable real en Excel (.xlsx), CSV (.csv), Word (.doc) o PDF (.pdf) a partir de listados (columnas + filas) y/o texto propio redactado. Devuelve un link de descarga directa.',
@@ -1145,6 +1180,7 @@ const MCP_TOOL_RBAC: Record<
   siga_create_ventana: { anyOf: ['ventanas:gestionar'] },
   siga_cargar_calificacion: { anyOf: ['calificaciones:cargar'] },
   siga_cargar_calificaciones_lote: { anyOf: ['calificaciones:cargar'] },
+  siga_cargar_parciales_cursada: { anyOf: ['calificaciones:cargar'] },
   siga_list_auditoria: { anyOf: ['auditoria:ver'] },
   siga_setup_status: { adminOnly: true },
   siga_setup_detect_drives: { adminOnly: true },
@@ -1558,12 +1594,107 @@ async function runMcpToolHandler(
         return okTool({ horarios: horarios.results ?? [], proximosEventos: eventos.results ?? [] });
       }
 
+      case 'siga_cargar_parciales_cursada': {
+        const catedraId = Number(args.catedraId);
+        const items = Array.isArray(args.items) ? (args.items as Array<Record<string, unknown>>) : [];
+        if (!Number.isInteger(catedraId) || catedraId <= 0 || items.length === 0) {
+          return { ok: false, code: -32602, message: 'Se requiere catedraId válido y al menos un elemento en items.' };
+        }
+        const cat = await c.env.DB.prepare(
+          `SELECT id, plan_id, materia_id, libro_cursada, folio_cursada, fecha_cierre_cursada
+           FROM catedras WHERE id = ? LIMIT 1`,
+        )
+          .bind(catedraId)
+          .first<{
+            id: number;
+            plan_id: number;
+            materia_id: number;
+            libro_cursada: string | null;
+            folio_cursada: string | null;
+            fecha_cierre_cursada: string | null;
+          }>();
+        if (!cat) {
+          return { ok: false, code: -32602, message: `Cátedra #${catedraId} no encontrada.` };
+        }
+        if (args.libroCursada !== undefined || args.folioCursada !== undefined || args.fechaCierreCursada !== undefined) {
+          await c.env.DB.prepare(
+            `UPDATE catedras SET libro_cursada = ?, folio_cursada = ?, fecha_cierre_cursada = ? WHERE id = ?`,
+          )
+            .bind(
+              args.libroCursada !== undefined ? String(args.libroCursada || '').trim() || null : cat.libro_cursada,
+              args.folioCursada !== undefined ? String(args.folioCursada || '').trim() || null : cat.folio_cursada,
+              args.fechaCierreCursada !== undefined
+                ? String(args.fechaCierreCursada || '').trim() || null
+                : cat.fecha_cierre_cursada,
+              catedraId,
+            )
+            .run();
+        }
+        const normV = (v: unknown): string | null => {
+          if (v === undefined || v === null) return null;
+          const s = String(v).trim();
+          return s ? s.slice(0, 20) : null;
+        };
+        let guardados = 0;
+        const detalle: Array<{ estudianteId: number; ok: boolean; error?: string }> = [];
+        for (const it of items.slice(0, 200)) {
+          const estId = Number(it.estudianteId);
+          if (!Number.isInteger(estId) || estId <= 0) {
+            detalle.push({ estudianteId: estId, ok: false, error: 'estudianteId inválido' });
+            continue;
+          }
+          const prev = await c.env.DB.prepare(
+            `SELECT parcial1, recup1, parcial2, recup2, nota_final, condicion_final, observaciones
+             FROM cursada_parciales WHERE catedra_id = ? AND estudiante_id = ?`,
+          )
+            .bind(catedraId, estId)
+            .first<Record<string, string | null>>();
+          const p1 = it.parcial1 !== undefined ? normV(it.parcial1) : (prev?.parcial1 ?? null);
+          const r1 = it.recup1 !== undefined ? normV(it.recup1) : (prev?.recup1 ?? null);
+          const p2 = it.parcial2 !== undefined ? normV(it.parcial2) : (prev?.parcial2 ?? null);
+          const r2 = it.recup2 !== undefined ? normV(it.recup2) : (prev?.recup2 ?? null);
+          const nf = it.notaFinal !== undefined ? normV(it.notaFinal) : (prev?.nota_final ?? null);
+          const cf = it.condicionFinal !== undefined ? normV(it.condicionFinal) : (prev?.condicion_final ?? null);
+          const obs =
+            it.observaciones !== undefined
+              ? String(it.observaciones || '').trim().slice(0, 250) || null
+              : (prev?.observaciones ?? null);
+          await c.env.DB.prepare(
+            `INSERT INTO cursada_parciales
+               (catedra_id, estudiante_id, parcial1, recup1, parcial2, recup2, nota_final, condicion_final, observaciones, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+             ON CONFLICT(catedra_id, estudiante_id) DO UPDATE SET
+               parcial1 = excluded.parcial1,
+               recup1 = excluded.recup1,
+               parcial2 = excluded.parcial2,
+               recup2 = excluded.recup2,
+               nota_final = excluded.nota_final,
+               condicion_final = excluded.condicion_final,
+               observaciones = excluded.observaciones,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`,
+          )
+            .bind(catedraId, estId, p1, r1, p2, r2, nf, cf, obs, tokenRow.creado_por ?? null)
+            .run();
+          guardados++;
+          detalle.push({ estudianteId: estId, ok: true });
+        }
+        return okTool({
+          ok: true,
+          catedraId,
+          guardados,
+          rutaPlanilla: `/mis-catedras/catedra-${catedraId}/alumnos`,
+          detalle,
+        });
+      }
+
       case 'siga_mis_catedras': {
         if (!tokenRow.creado_por) return okTool({ catedras: [] });
         const { results } = await c.env.DB.prepare(
           `SELECT cat.id, p.codigo AS plan_codigo, p.nombre_corto AS carrera, m.numero, m.nombre AS materia,
                   cat.ciclo_lectivo, cat.comision, cat.horario, cat.aula,
-                  (SELECT COUNT(*) FROM inscripciones_cursada ic WHERE ic.catedra_id = cat.id AND ic.estado = 'INSCRIPTO') AS alumnos
+                  (SELECT COUNT(*) FROM inscripciones_cursada ic WHERE ic.catedra_id = cat.id AND ic.estado = 'INSCRIPTO') AS alumnos_inscriptos_comision,
+                  (SELECT COUNT(*) FROM inscripciones_carrera ic2 WHERE ic2.plan_id = cat.plan_id) AS alumnos_activos_plan
            FROM catedra_docentes cd
            JOIN docentes_perfil dp ON dp.id = cd.docente_perfil_id
            JOIN catedras cat ON cat.id = cd.catedra_id

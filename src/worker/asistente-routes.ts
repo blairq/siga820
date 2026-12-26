@@ -719,11 +719,20 @@ async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
         usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
         titulo TEXT NOT NULL,
         modelo TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+        procesando INTEGER NOT NULL DEFAULT 0,
+        procesando_desde TEXT,
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       )`,
     )
     .run();
+  for (const colDef of ['procesando INTEGER NOT NULL DEFAULT 0', 'procesando_desde TEXT']) {
+    try {
+      await db.prepare(`ALTER TABLE asistente_conversaciones ADD COLUMN ${colDef}`).run();
+    } catch {
+      // Ya existe la columna
+    }
+  }
   await db
     .prepare(
       `CREATE INDEX IF NOT EXISTS idx_asist_conv_user ON asistente_conversaciones(usuario_id, updated_at DESC)`,
@@ -1065,7 +1074,7 @@ export function registerAsistenteRoutes(
     await ensureAsistenteTables(c.env.DB);
     const user = c.get('user')!;
     const rows = await c.env.DB.prepare(
-      `SELECT c.id, c.titulo, c.modelo, c.created_at, c.updated_at,
+      `SELECT c.id, c.titulo, c.modelo, c.procesando, c.procesando_desde, c.created_at, c.updated_at,
               COUNT(m.id) AS mensajes_count
        FROM asistente_conversaciones c
        LEFT JOIN asistente_mensajes m ON m.conversacion_id = c.id
@@ -1079,20 +1088,29 @@ export function registerAsistenteRoutes(
         id: number;
         titulo: string;
         modelo: string;
+        procesando: number | null;
+        procesando_desde: string | null;
         created_at: string;
         updated_at: string;
         mensajes_count: number;
       }>();
 
+    const fiveMinAgo = Date.now() - 5 * 60 * 1000;
     return c.json({
-      conversaciones: (rows.results ?? []).map((r) => ({
-        id: r.id,
-        titulo: r.titulo,
-        modelo: r.modelo,
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        mensajesCount: Number(r.mensajes_count ?? 0),
-      })),
+      conversaciones: (rows.results ?? []).map((r) => {
+        const procFresh =
+          Number(r.procesando ?? 0) === 1 &&
+          (!r.procesando_desde || Date.parse(r.procesando_desde) > fiveMinAgo);
+        return {
+          id: r.id,
+          titulo: r.titulo,
+          modelo: r.modelo,
+          procesando: procFresh,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+          mensajesCount: Number(r.mensajes_count ?? 0),
+        };
+      }),
     });
   });
 
@@ -1106,7 +1124,7 @@ export function registerAsistenteRoutes(
     }
 
     const conv = await c.env.DB.prepare(
-      `SELECT id, titulo, modelo, created_at, updated_at
+      `SELECT id, titulo, modelo, procesando, procesando_desde, created_at, updated_at
        FROM asistente_conversaciones
        WHERE id = ? AND usuario_id = ?`,
     )
@@ -1115,6 +1133,8 @@ export function registerAsistenteRoutes(
         id: number;
         titulo: string;
         modelo: string;
+        procesando: number | null;
+        procesando_desde: string | null;
         created_at: string;
         updated_at: string;
       }>();
@@ -1138,11 +1158,17 @@ export function registerAsistenteRoutes(
         created_at: string;
       }>();
 
+    const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+    const procFresh =
+      Number(conv.procesando ?? 0) === 1 &&
+      (!conv.procesando_desde || Date.parse(conv.procesando_desde) > fiveMinAgo);
+
     return c.json({
       conversacion: {
         id: conv.id,
         titulo: conv.titulo,
         modelo: conv.modelo,
+        procesando: procFresh,
         createdAt: conv.created_at,
         updatedAt: conv.updated_at,
       },
@@ -1490,6 +1516,14 @@ export function registerAsistenteRoutes(
       )
         .bind(conversacionId, lastUserMsg)
         .run();
+      await c.env.DB.prepare(
+        `UPDATE asistente_conversaciones
+         SET procesando = 1, procesando_desde = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?`,
+      )
+        .bind(conversacionId)
+        .run();
     }
 
     const personalized = await buildPersonalizedUserContext(c.env.DB, user, eff.roles);
@@ -1761,10 +1795,26 @@ Cómo comportarte como asistente personalizado de este usuario:
         trace,
       });
     } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : 'Error ejecutando el asistente Gemini.' },
-        502,
-      );
+      const errText = err instanceof Error ? err.message : 'Error ejecutando el asistente Gemini.';
+      if (conversacionId) {
+        await c.env.DB.prepare(
+          `INSERT INTO asistente_mensajes (conversacion_id, role, text, model)
+           VALUES (?, 'model', ?, ?)`,
+        )
+          .bind(conversacionId, `⚠️ La operación no pudo completarse: ${errText}`, model)
+          .run()
+          .catch(() => {});
+      }
+      return c.json({ error: errText }, 502);
+    } finally {
+      if (conversacionId) {
+        await c.env.DB.prepare(
+          `UPDATE asistente_conversaciones SET procesando = 0, procesando_desde = NULL WHERE id = ?`,
+        )
+          .bind(conversacionId)
+          .run()
+          .catch(() => {});
+      }
     }
   });
 
