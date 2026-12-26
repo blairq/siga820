@@ -1336,7 +1336,7 @@ Cómo comportarte como asistente personalizado de este usuario:
         : `
   - Este usuario NO tiene permiso para exportar archivos (asistente:exportar_archivos). Si pide descargar un Excel, Word o PDF, explicale amablemente que su rol/permisos actuales no tienen habilitada la exportación de archivos desde el asistente, pero que podés mostrarle el listado prolijo en tabla Markdown acá mismo.`
     }
-- FORMATO VISUAL: Usá Markdown limpio (encabezados, negritas, listas y **tablas Markdown** con | columna | columna | cuando muestres listados de varios ítems).
+- FORMATO VISUAL Y LINKS CLICABLES: Usá Markdown limpio (encabezados, negritas, listas y **tablas Markdown** con | columna | columna | cuando muestres listados de varios ítems). Siempre que menciones una pantalla de SIGA 820, escribila como enlace Markdown clicable con su ruta exacta, por ejemplo: [Mesas de Examen Final](/mesas), [Mi Legajo Digital](/legajo) o [Aulas y Edificios](/catedras/aulas).
 - Antes de ejecutar acciones destructivas (eliminar/revocar), pedí confirmación breve al usuario salvo que ya lo haya pedido explícitamente.
 - Si una acción no aparece en "buscar_acciones_mcp", explicale amablemente que su rol/permisos actuales no incluyen esa operación.
 - Respondé siempre en español rioplatense claro, conciso y práctico.`;

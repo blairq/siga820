@@ -530,7 +530,15 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
                   }`}
                 >
                   {m.role === 'model' ? (
-                    <AssistantMarkdown text={parsed.cleanText} />
+                    <AssistantMarkdown
+                      text={parsed.cleanText}
+                      compact={!isPage && !expandedModal}
+                      onNavigateRoute={(route) => {
+                        if (!isPage && expandedModal) setExpandedModal(false);
+                        navigateHash(route);
+                      }}
+                      onRequestExpand={!isPage && !expandedModal ? () => setExpandedModal(true) : undefined}
+                    />
                   ) : (
                     parsed.cleanText
                   )}
