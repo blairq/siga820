@@ -125,17 +125,17 @@ export function LoginView({
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#08121E] via-[#08121E]/55 to-[#08121E]/40" />
 
-          <div className="relative z-10 flex items-center gap-3.5">
+          <div className="relative z-10 inline-flex w-fit items-center gap-3.5 rounded-2xl border border-white/15 bg-[#08121E]/85 px-4 py-2.5 shadow-sm backdrop-blur-md">
             <img
               src="/assets/iset820-emblem.jpg"
               alt="Emblema ISET N° 820"
-              className="h-12 w-12 rounded-xl border border-white/25 bg-white object-cover shadow-lg"
+              className="h-11 w-11 rounded-xl border border-white/25 bg-white object-cover"
             />
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[#2DD4BF]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#5EEAD4]">
                 Trelew · Chubut · Patagonia
               </p>
-              <p className="font-display text-lg font-semibold leading-tight">
+              <p className="font-display text-lg font-semibold leading-tight text-white">
                 ISET N° 820
               </p>
             </div>

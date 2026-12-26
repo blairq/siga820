@@ -10,7 +10,7 @@ Modo `Operate` (gestión académica desktop + móvil Android). Detalle ampliado 
 
 ## Typography
 
-- Display: `Fraunces` (`font-display`, `text-wrap: balance`) · Body/UI: `Plus Jakarta Sans` (`font-sans`, `text-wrap: pretty`) · Data: `JetBrains Mono` (`tabular-nums`)
+- Display: `Newsreader` (`font-display`, `text-wrap: balance`) · Body/UI: `IBM Plex Sans` (`font-sans`, `text-wrap: pretty`) · Data: `IBM Plex Mono` (`tabular-nums`)
 - Legibility floor: functional UI text ≥ `11px`; body copy ≥ `12–14px`.
 
 ## Components
