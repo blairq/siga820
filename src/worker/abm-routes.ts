@@ -924,6 +924,7 @@ export function registerAbmRoutes(
     codigo: z.string().trim().min(1).max(30),
     nombre: z.string().trim().min(2).max(120),
     direccion: z.string().trim().max(200).nullable().optional(),
+    tipoSede: z.enum(['SEDE_CENTRAL', 'ANEXO', 'EXTENSION_AULICA']).optional().default('SEDE_CENTRAL'),
     pisos: z.coerce.number().int().min(1).max(20).optional().default(3),
     observaciones: z.string().trim().max(400).nullable().optional(),
     activo: z.boolean().optional().default(true),
@@ -985,6 +986,12 @@ export function registerAbmRoutes(
         )`,
       )
       .run();
+
+    try {
+      await db.prepare(`ALTER TABLE edificios ADD COLUMN tipo_sede TEXT DEFAULT 'SEDE_CENTRAL'`).run();
+    } catch {
+      // Ya existe tipo_sede
+    }
 
     const cnt = await db.prepare(`SELECT COUNT(*) AS c FROM edificios`).first<{ c: number }>();
     if (Number(cnt?.c ?? 0) > 0) return;
@@ -1125,7 +1132,7 @@ export function registerAbmRoutes(
   app.get('/api/edificios', requireAuth(), async (c) => {
     await ensureEdificiosTableAndSeed(c.env.DB);
     const { results } = await c.env.DB.prepare(
-      `SELECT id, codigo, nombre, direccion, pisos, observaciones, activo
+      `SELECT id, codigo, nombre, direccion, tipo_sede, pisos, observaciones, activo
        FROM edificios
        ORDER BY activo DESC, nombre ASC`,
     ).all();
@@ -1135,6 +1142,7 @@ export function registerAbmRoutes(
         codigo: String(r.codigo),
         nombre: String(r.nombre),
         direccion: r.direccion ? String(r.direccion) : null,
+        tipoSede: String(r.tipo_sede ?? 'SEDE_CENTRAL'),
         pisos: Number(r.pisos ?? 3),
         observaciones: r.observaciones ? String(r.observaciones) : null,
         activo: r.activo === 1,
@@ -1161,17 +1169,25 @@ export function registerAbmRoutes(
       if (dup) return c.json({ error: `Ya existe un edificio con ese código o nombre.` }, 409);
 
       const ins = await c.env.DB.prepare(
-        `INSERT INTO edificios (codigo, nombre, direccion, pisos, observaciones, activo)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO edificios (codigo, nombre, direccion, tipo_sede, pisos, observaciones, activo)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-        .bind(d.codigo, d.nombre, d.direccion ?? null, d.pisos, d.observaciones ?? null, d.activo ? 1 : 0)
+        .bind(
+          d.codigo,
+          d.nombre,
+          d.direccion ?? null,
+          d.tipoSede,
+          d.pisos,
+          d.observaciones ?? null,
+          d.activo ? 1 : 0,
+        )
         .run();
       const newId = Number(ins.meta.last_row_id);
       await writeAudit(c, {
         accion: 'ALTA_EDIFICIO',
         entidad: 'edificios',
         entidadId: newId,
-        detalle: { codigo: d.codigo, nombre: d.nombre, pisos: d.pisos },
+        detalle: { codigo: d.codigo, nombre: d.nombre, tipoSede: d.tipoSede, pisos: d.pisos },
       });
       return c.json({ ok: true, id: newId }, 201);
     },
@@ -1194,11 +1210,20 @@ export function registerAbmRoutes(
         .first<{ nombre: string }>();
       await c.env.DB.prepare(
         `UPDATE edificios
-         SET codigo = ?, nombre = ?, direccion = ?, pisos = ?, observaciones = ?, activo = ?,
+         SET codigo = ?, nombre = ?, direccion = ?, tipo_sede = ?, pisos = ?, observaciones = ?, activo = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
          WHERE id = ?`,
       )
-        .bind(d.codigo, d.nombre, d.direccion ?? null, d.pisos, d.observaciones ?? null, d.activo ? 1 : 0, id)
+        .bind(
+          d.codigo,
+          d.nombre,
+          d.direccion ?? null,
+          d.tipoSede,
+          d.pisos,
+          d.observaciones ?? null,
+          d.activo ? 1 : 0,
+          id,
+        )
         .run();
       // Si renombró el edificio, sincronizar nombre en aulas vinculadas
       if (prev && prev.nombre !== d.nombre) {

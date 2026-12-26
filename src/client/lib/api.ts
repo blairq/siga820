@@ -162,6 +162,10 @@ export interface PromedioResultado {
 export interface ConstanciaApiResponse {
   tipo: 'OFICIAL' | 'PROVISORIA';
   fechaEmision: string;
+  firmantes?: {
+    director: { cargo: string; nombre: string | null };
+    secretarioAdministrativo: { cargo: string; nombre: string | null };
+  };
   estudiante: {
     id: number;
     dni: string;

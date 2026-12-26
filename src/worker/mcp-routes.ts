@@ -620,6 +620,41 @@ const MCP_TOOLS: McpToolDef[] = [
     },
   },
   {
+    name: 'siga_listar_documentacion_institucional',
+    description:
+      'Lista los documentos oficiales cargados en Documentación Institucional y Académica (incluyendo ROM, RAM, reglamentos, resoluciones y guías).',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ambito: {
+          type: 'string',
+          enum: ['INSTITUCIONAL', 'ACADEMICA'],
+          description: 'Filtrar por ámbito (opcional; sin filtro lista ambos).',
+        },
+        q: { type: 'string', description: 'Filtro opcional por título, categoría o descripción.' },
+      },
+    },
+  },
+  {
+    name: 'siga_leer_documento_institucional',
+    description:
+      'Abre y lee o busca artículos/fragmentos dentro de un documento cargado en Documentación Institucional/Académica (por ejemplo el Reglamento Orgánico Marco ROM o el RAM).',
+    requiredScope: 'read:catalog',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'ID del documento en documentos_portal (opcional si pasás query).' },
+        query: {
+          type: 'string',
+          description:
+            'Palabras clave o número de artículo a buscar dentro del texto del documento (ej: "artículo 75", "consejo institucional", "padrones", "concursos", "nomenclador").',
+        },
+        offset: { type: 'integer', description: 'Desplazamiento en caracteres para leer desde esa posición (default 0).' },
+      },
+    },
+  },
+  {
     name: 'siga_mi_trayectoria',
     description: 'Consulta las carreras, materias aprobadas/regulares y calificaciones del estudiante autenticado.',
     requiredScope: 'read:catalog',
@@ -1074,6 +1109,8 @@ const MCP_TOOL_RBAC: Record<
   siga_list_planes: { anyOf: ['planes:ver'] },
   siga_get_plan: { anyOf: ['planes:ver'] },
   siga_list_aulas: { anyOf: ['planes:ver'] },
+  siga_listar_documentacion_institucional: { anyOf: ['planes:ver'] },
+  siga_leer_documento_institucional: { anyOf: ['planes:ver'] },
   siga_exportar_documento: { anyOf: ['asistente:exportar_archivos'] },
   siga_get_organigrama: { anyOf: ['planes:ver'] },
   siga_list_mesas: { anyOf: ['planes:ver'] },
@@ -1181,6 +1218,149 @@ async function runMcpToolHandler(
   const okTool = (data: unknown) => ({ ok: true as const, data });
   try {
     switch (toolName) {
+      case 'siga_listar_documentacion_institucional': {
+        const ambito = args.ambito ? String(args.ambito).toUpperCase() : null;
+        const q = args.q ? String(args.q).trim().toLowerCase() : '';
+        const res = await c.env.DB.prepare(
+          `SELECT id, ambito, categoria, titulo, descripcion, tipo_recurso, nombre_archivo,
+                  tamano_bytes, destacado, created_at,
+                  CASE WHEN contenido_texto IS NOT NULL AND LENGTH(contenido_texto) > 0 THEN 1 ELSE 0 END AS tiene_texto
+           FROM documentos_portal
+           WHERE visible = 1
+             ${ambito === 'INSTITUCIONAL' || ambito === 'ACADEMICA' ? `AND ambito = '${ambito}'` : ''}
+           ORDER BY destacado DESC, created_at DESC`,
+        ).all<Record<string, unknown>>();
+        let docs = (res.results ?? []).map((r) => ({
+          id: Number(r.id),
+          ambito: String(r.ambito),
+          categoria: String(r.categoria),
+          titulo: String(r.titulo),
+          descripcion: r.descripcion ? String(r.descripcion) : null,
+          tipoRecurso: String(r.tipo_recurso),
+          nombreArchivo: r.nombre_archivo ? String(r.nombre_archivo) : null,
+          tamanoBytes: Number(r.tamano_bytes ?? 0),
+          destacado: Number(r.destacado) === 1,
+          tieneTextoIndexado: Number(r.tiene_texto) === 1,
+          createdAt: String(r.created_at),
+        }));
+        if (q) {
+          docs = docs.filter((d) =>
+            `${d.titulo} ${d.categoria} ${d.descripcion ?? ''} ${d.nombreArchivo ?? ''}`
+              .toLowerCase()
+              .includes(q),
+          );
+        }
+        return okTool({ total: docs.length, documentos: docs });
+      }
+      case 'siga_leer_documento_institucional': {
+        const docId = args.id ? Number(args.id) : null;
+        const query = args.query ? String(args.query).trim() : '';
+        const offset = Math.max(0, Number(args.offset ?? 0) || 0);
+
+        const rowsRes = docId
+          ? await c.env.DB.prepare(
+              `SELECT id, ambito, categoria, titulo, descripcion, nombre_archivo, contenido_texto
+               FROM documentos_portal WHERE id = ? AND visible = 1 LIMIT 1`,
+            )
+              .bind(docId)
+              .all<Record<string, unknown>>()
+          : await c.env.DB.prepare(
+              `SELECT id, ambito, categoria, titulo, descripcion, nombre_archivo, contenido_texto
+               FROM documentos_portal
+               WHERE visible = 1 AND contenido_texto IS NOT NULL AND LENGTH(contenido_texto) > 0
+               ORDER BY destacado DESC, id DESC LIMIT 10`,
+            ).all<Record<string, unknown>>();
+
+        const docs = rowsRes.results ?? [];
+        if (docs.length === 0) {
+          return okTool({
+            encontrado: false,
+            mensaje: 'No se encontraron documentos institucionales con texto indexado para leer.',
+          });
+        }
+
+        const normStr = (s: string) =>
+          s
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase();
+
+        if (query) {
+          const terms = normStr(query)
+            .split(/\s+/)
+            .filter((t) => t.length >= 2);
+          const matches: Array<{
+            documentoId: number;
+            titulo: string;
+            fragmentos: string[];
+          }> = [];
+
+          for (const d of docs) {
+            const fullText = String(d.contenido_texto ?? '');
+            if (!fullText) continue;
+            const normText = normStr(fullText);
+            const chunks: string[] = [];
+            const seenPos: number[] = [];
+
+            // Buscar frase exacta primero, luego términos individuales
+            const phrase = normStr(query);
+            let idx = normText.indexOf(phrase);
+            while (idx !== -1 && chunks.length < 6) {
+              const start = Math.max(0, idx - 350);
+              const end = Math.min(fullText.length, idx + 1400);
+              if (!seenPos.some((p) => Math.abs(p - idx) < 600)) {
+                seenPos.push(idx);
+                chunks.push(fullText.slice(start, end).trim());
+              }
+              idx = normText.indexOf(phrase, idx + 400);
+            }
+
+            if (chunks.length < 4 && terms.length > 0) {
+              for (const term of terms) {
+                let tIdx = normText.indexOf(term);
+                while (tIdx !== -1 && chunks.length < 6) {
+                  const start = Math.max(0, tIdx - 300);
+                  const end = Math.min(fullText.length, tIdx + 1200);
+                  if (!seenPos.some((p) => Math.abs(p - tIdx) < 600)) {
+                    seenPos.push(tIdx);
+                    chunks.push(fullText.slice(start, end).trim());
+                  }
+                  tIdx = normText.indexOf(term, tIdx + 600);
+                }
+              }
+            }
+
+            if (chunks.length > 0) {
+              matches.push({
+                documentoId: Number(d.id),
+                titulo: String(d.titulo),
+                fragmentos: chunks,
+              });
+            }
+          }
+
+          return okTool({
+            encontrado: matches.length > 0,
+            query,
+            resultados: matches,
+          });
+        }
+
+        const first = docs[0]!;
+        const fullText = String(first.contenido_texto ?? '');
+        const slice = fullText.slice(offset, offset + 10000);
+        return okTool({
+          encontrado: true,
+          documentoId: Number(first.id),
+          titulo: String(first.titulo),
+          categoria: String(first.categoria),
+          nombreArchivo: first.nombre_archivo ? String(first.nombre_archivo) : null,
+          totalCaracteres: fullText.length,
+          offset,
+          siguienteOffset: offset + slice.length < fullText.length ? offset + slice.length : null,
+          contenido: slice,
+        });
+      }
       case 'siga_exportar_documento': {
         const rawFmt = String(args.formato ?? '').trim().toLowerCase();
         const fmt: ExportFormat =

@@ -115,14 +115,42 @@ interface ParcialesDraftRow {
   observaciones: string;
 }
 
+const CONDICIONES_CURSADA_INLINE = [
+  '',
+  'Promocionada',
+  'Cursada',
+  'Desaprobada',
+  'Ausente',
+  'Libre',
+] as const;
+
+function inferCondicionRamFromNota(notaFinal: string): string {
+  if (!notaFinal) return '';
+  if (notaFinal === 'Aus.') return 'Ausente';
+  const num = Number(notaFinal);
+  if (Number.isInteger(num) && num >= 7 && num <= 10) return 'Promocionada';
+  if (Number.isInteger(num) && num >= 4 && num <= 6) return 'Cursada';
+  if (Number.isInteger(num) && num >= 1 && num <= 3) return 'Desaprobada';
+  return '';
+}
+
 function makeParcialesRow(a: AlumnoCatedra): ParcialesDraftRow {
+  const lastCond = a.historial[0]?.condicion ?? '';
+  const notaFinal =
+    a.parciales?.notaFinal ??
+    (a.notaFinal !== null ? String(a.notaFinal) : lastCond === 'Ausente' ? 'Aus.' : '');
+  const condicionFinal =
+    a.parciales?.condicionFinal ??
+    (lastCond && (CONDICIONES_CURSADA_INLINE as readonly string[]).includes(lastCond)
+      ? lastCond
+      : inferCondicionRamFromNota(notaFinal));
   return {
     parcial1: a.parciales?.parcial1 ?? '',
     recup1: a.parciales?.recup1 ?? '',
     parcial2: a.parciales?.parcial2 ?? '',
     recup2: a.parciales?.recup2 ?? '',
-    notaFinal: a.parciales?.notaFinal ?? (a.notaFinal !== null ? String(a.notaFinal) : ''),
-    condicionFinal: a.parciales?.condicionFinal ?? '',
+    notaFinal,
+    condicionFinal,
     observaciones: a.parciales?.observaciones ?? '',
   };
 }
@@ -282,9 +310,15 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
             condicionFinal: '',
             observaciones: '',
           };
+        const updated: ParcialesDraftRow = { ...base, [field]: value };
+        if (field === 'notaFinal') {
+          updated.condicionFinal = inferCondicionRamFromNota(value);
+        } else if (field === 'condicionFinal' && value === 'Ausente') {
+          updated.notaFinal = 'Aus.';
+        }
         return {
           ...prev,
-          [estudianteId]: { ...base, [field]: value },
+          [estudianteId]: updated,
         };
       });
       setDirtyEstIds((prev) => (prev.includes(estudianteId) ? prev : [...prev, estudianteId]));
@@ -309,7 +343,12 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
           observaciones: row?.observaciones || null,
         };
       });
-      await apiFetch(`/api/docente/catedras/${selectedCat.id}/parciales`, {
+      const res = await apiFetch<{
+        ok: boolean;
+        savedCount: number;
+        ramSyncedCount?: number;
+        ramErrors?: string[];
+      }>(`/api/docente/catedras/${selectedCat.id}/parciales`, {
         method: 'PUT',
         body: JSON.stringify({
           libroCursada: libroDraft.trim() || null,
@@ -329,12 +368,23 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
       setSelectedCat((prev) => (prev && prev.id === selectedCat.id ? { ...prev, ...updatedMeta } : prev));
       setDirtyEstIds([]);
       setMetaDirty(false);
-      notify(
-        items.length > 0
-          ? `Parciales y cierre de cursada guardados (${items.length} estudiante${items.length === 1 ? '' : 's'}).`
-          : 'Datos de cierre de cursada (Libro/Folio/Fecha) guardados.',
-        'success',
-      );
+      if (res.ramErrors && res.ramErrors.length > 0) {
+        notify(
+          `Planilla guardada, pero hubo advertencias RAM: ${res.ramErrors.join(' · ')}`,
+          'error',
+        );
+      } else {
+        const ramPart =
+          res.ramSyncedCount && res.ramSyncedCount > 0
+            ? ` · ${res.ramSyncedCount} nota${res.ramSyncedCount === 1 ? '' : 's'} final${res.ramSyncedCount === 1 ? '' : 'es'} registrada${res.ramSyncedCount === 1 ? '' : 's'} en el historial RAM oficial`
+            : '';
+        notify(
+          items.length > 0
+            ? `Planilla guardada (${items.length} estudiante${items.length === 1 ? '' : 's'})${ramPart}.`
+            : 'Datos de cierre de cursada (Libro/Folio/Fecha) guardados.',
+          'success',
+        );
+      }
       await loadAlumnos(selectedCat.id);
     } catch (err) {
       notify(err instanceof Error ? err.message : 'No se pudieron guardar los parciales', 'error');
@@ -933,7 +983,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                               </span>
                             </div>
 
-                            {/* Parciales y recuperatorios en tarjeta */}
+                            {/* Parciales, recuperatorios y Nota Final oficial RAM en tarjeta */}
                             <div className="mt-3 grid grid-cols-5 gap-1.5">
                               {(
                                 [
@@ -941,7 +991,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                   { key: 'recup1', label: 'Rec.1' },
                                   { key: 'parcial2', label: '2° P.' },
                                   { key: 'recup2', label: 'Rec.2' },
-                                  { key: 'notaFinal', label: 'Final' },
+                                  { key: 'notaFinal', label: 'Final RAM' },
                                 ] as const
                               ).map((col) => (
                                 <label key={col.key} className="flex flex-col gap-0.5 text-center">
@@ -955,7 +1005,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                     }
                                     className={`w-full rounded-lg border px-1 py-1 text-center font-mono text-xs outline-none focus:border-[#0D9488] ${
                                       col.key === 'notaFinal'
-                                        ? 'border-[#0D9488]/50 bg-[#0D9488]/10 font-bold text-[var(--text)]'
+                                        ? 'border-[#0D9488]/60 bg-[#0D9488]/12 font-bold text-[var(--text)]'
                                         : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
                                     }`}
                                   >
@@ -967,6 +1017,23 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                   </select>
                                 </label>
                               ))}
+                            </div>
+
+                            <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-[var(--text-muted)]">Condición RAM:</span>
+                              <select
+                                value={row.condicionFinal}
+                                onChange={(e) =>
+                                  updateParcialCell(a.estudianteId, 'condicionFinal', e.target.value)
+                                }
+                                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text)] outline-none focus:border-[#0D9488]"
+                              >
+                                {CONDICIONES_CURSADA_INLINE.map((c) => (
+                                  <option key={c || 'none'} value={c}>
+                                    {c || 'Sin definir'}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
 
                             <div className="mt-3 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
@@ -1021,8 +1088,9 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                             <th className="py-2 px-1.5 text-center">Recup.</th>
                             <th className="py-2 px-1.5 text-center">2° Parcial</th>
                             <th className="py-2 px-1.5 text-center">Recup.</th>
-                            <th className="py-2 px-1.5 text-center">Nota Final</th>
-                            <th className="py-2 pl-2 text-right">Historial / RAM</th>
+                            <th className="py-2 px-1.5 text-center">Nota Final (RAM)</th>
+                            <th className="py-2 px-1.5 text-center">Condición RAM</th>
+                            <th className="py-2 pl-2 text-right">Historial</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1079,7 +1147,7 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                       }
                                       className={`w-[62px] rounded-lg border px-1 py-1 text-center font-mono text-xs outline-none focus:border-[#0D9488] ${
                                         field === 'notaFinal'
-                                          ? 'border-[#0D9488]/50 bg-[#0D9488]/10 font-bold text-[var(--text)]'
+                                          ? 'border-[#0D9488]/60 bg-[#0D9488]/12 font-bold text-[var(--text)]'
                                           : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)]'
                                       }`}
                                     >
@@ -1091,6 +1159,22 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                     </select>
                                   </td>
                                 ))}
+                                <td className="px-1 py-2 text-center">
+                                  <select
+                                    aria-label={`Condición RAM de ${a.apellido}, ${a.nombre}`}
+                                    value={row.condicionFinal}
+                                    onChange={(e) =>
+                                      updateParcialCell(a.estudianteId, 'condicionFinal', e.target.value)
+                                    }
+                                    className="w-[116px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-1.5 py-1 text-[11px] font-semibold text-[var(--text)] outline-none focus:border-[#0D9488]"
+                                  >
+                                    {CONDICIONES_CURSADA_INLINE.map((c) => (
+                                      <option key={c || 'none'} value={c}>
+                                        {c || '—'}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
                                 <td className="py-2 pl-2 text-right">
                                   <div className="inline-flex items-center gap-1">
                                     <button
@@ -1109,24 +1193,25 @@ export function DocenteView({ activeSection, canManageDocs = true, notify }: Pro
                                         if (Number.isInteger(num) && num >= 1 && num <= 10) {
                                           setNota(String(num));
                                           setCondicion(
-                                            num >= 7
-                                              ? 'Promocionada'
-                                              : num >= 4
-                                                ? 'Cursada'
-                                                : 'Desaprobada',
+                                            row.condicionFinal ||
+                                              (num >= 7
+                                                ? 'Promocionada'
+                                                : num >= 4
+                                                  ? 'Cursada'
+                                                  : 'Desaprobada'),
                                           );
                                         } else if (row.notaFinal === 'Aus.') {
                                           setCondicion('Ausente');
                                           setNota('');
                                         } else {
-                                          setCondicion('Promocionada');
+                                          setCondicion('Equivalencia');
                                           setNota('8');
                                         }
                                       }}
-                                      title="Registrar nota oficial en el historial RAM"
-                                      className="inline-flex items-center gap-1 rounded-lg bg-[#0D9488] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0F766E]"
+                                      title="Registrar equivalencia u otra instancia especial en el historial RAM"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-[#0D9488]/40 bg-[#0D9488]/10 px-2 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[#0D9488]/20"
                                     >
-                                      <PlusCircle className="h-3 w-3" /> Nota RAM
+                                      <PlusCircle className="h-3 w-3" /> Otros
                                     </button>
                                   </div>
                                 </td>

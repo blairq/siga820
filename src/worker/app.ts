@@ -51,6 +51,7 @@ import { registerMesasActasRoutes } from './mesas-actas-routes';
 import { registerOrganigramaRoutes } from './organigrama-routes';
 import { registerResumableUploadRoutes } from './upload-routes';
 import { registerAsistenteRoutes } from './asistente-routes';
+import { registerRomRoutes } from './rom-routes';
 import { rateLimitMiddleware, registerRateLimitRoutes } from './rate-limit';
 import { syncUserGoogleCalendar } from './gcal-sync';
 import { SECURITY_LIMITS } from './file-security';
@@ -96,6 +97,12 @@ const ALL_TABLES = [
   'asistente_conversaciones',
   'asistente_mensajes',
   'cursada_parciales',
+  'consejo_institucional_miembros',
+  'consejo_institucional_sesiones',
+  'evaluaciones_docentes',
+  'concursos_docentes',
+  'convenios_institucionales',
+  'libro_entradas_salidas',
 ] as const;
 
 async function ensureCursadaParcialesSchema(db: Env['DB']): Promise<void> {
@@ -2360,34 +2367,45 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         return c.json({ error: 'Cuerpo inválido.' }, 400);
       }
 
+      const catedraMeta = await c.env.DB.prepare(
+        `SELECT id, plan_id, materia_id, libro_cursada, folio_cursada, fecha_cierre_cursada
+         FROM catedras WHERE id = ?`,
+      )
+        .bind(catedraId)
+        .first<{
+          id: number;
+          plan_id: number;
+          materia_id: number;
+          libro_cursada: string | null;
+          folio_cursada: string | null;
+          fecha_cierre_cursada: string | null;
+        }>();
+      if (!catedraMeta) return c.json({ error: 'Cátedra no encontrada.' }, 404);
+
+      const nextLibro =
+        body.libroCursada !== undefined
+          ? body.libroCursada?.trim() || null
+          : catedraMeta.libro_cursada;
+      const nextFolio =
+        body.folioCursada !== undefined
+          ? body.folioCursada?.trim() || null
+          : catedraMeta.folio_cursada;
+      const nextFechaCierre =
+        body.fechaCierreCursada !== undefined
+          ? body.fechaCierreCursada?.trim() || null
+          : catedraMeta.fecha_cierre_cursada;
+
       if (
         body.libroCursada !== undefined ||
         body.folioCursada !== undefined ||
         body.fechaCierreCursada !== undefined
       ) {
-        const cur = await c.env.DB.prepare(
-          `SELECT libro_cursada, folio_cursada, fecha_cierre_cursada FROM catedras WHERE id = ?`,
-        )
-          .bind(catedraId)
-          .first<{
-            libro_cursada: string | null;
-            folio_cursada: string | null;
-            fecha_cierre_cursada: string | null;
-          }>();
-        if (!cur) return c.json({ error: 'Cátedra no encontrada.' }, 404);
         await c.env.DB.prepare(
           `UPDATE catedras
            SET libro_cursada = ?, folio_cursada = ?, fecha_cierre_cursada = ?
            WHERE id = ?`,
         )
-          .bind(
-            body.libroCursada !== undefined ? (body.libroCursada?.trim() || null) : cur.libro_cursada,
-            body.folioCursada !== undefined ? (body.folioCursada?.trim() || null) : cur.folio_cursada,
-            body.fechaCierreCursada !== undefined
-              ? (body.fechaCierreCursada?.trim() || null)
-              : cur.fecha_cierre_cursada,
-            catedraId,
-          )
+          .bind(nextLibro, nextFolio, nextFechaCierre, catedraId)
           .run();
       }
 
@@ -2397,10 +2415,35 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         return s.length > 0 ? s.slice(0, 20) : null;
       };
 
+      const libroFolioLabel =
+        nextLibro || nextFolio
+          ? `L:${nextLibro ?? '-'} F:${nextFolio ?? '-'}`
+          : null;
+      const fechaRam =
+        nextFechaCierre && isValidIsoDate(nextFechaCierre) ? nextFechaCierre : todayIsoDate();
+
       let savedCount = 0;
+      let ramSyncedCount = 0;
+      const ramErrors: string[] = [];
+
       for (const item of (body.items ?? []).slice(0, 500)) {
         const estId = Number(item.estudianteId);
         if (!Number.isInteger(estId) || estId <= 0) continue;
+        const notaFinalStr = normVal(item.notaFinal);
+        let condFinalStr = normVal(item.condicionFinal);
+
+        // Si se ingresó Nota Final y no vino condición explícita, inferir según RAM Chubut
+        if (notaFinalStr && !condFinalStr) {
+          if (/^aus/i.test(notaFinalStr)) {
+            condFinalStr = 'Ausente';
+          } else {
+            const num = Number(notaFinalStr);
+            if (Number.isInteger(num) && num >= 7 && num <= 10) condFinalStr = 'Promocionada';
+            else if (Number.isInteger(num) && num >= 4 && num <= 6) condFinalStr = 'Cursada';
+            else if (Number.isInteger(num) && num >= 1 && num <= 3) condFinalStr = 'Desaprobada';
+          }
+        }
+
         await c.env.DB.prepare(
           `INSERT INTO cursada_parciales
              (catedra_id, estudiante_id, parcial1, recup1, parcial2, recup2, nota_final, condicion_final, observaciones, updated_by, updated_at)
@@ -2423,16 +2466,117 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
             normVal(item.recup1),
             normVal(item.parcial2),
             normVal(item.recup2),
-            normVal(item.notaFinal),
-            normVal(item.condicionFinal),
+            notaFinalStr,
+            condFinalStr,
             item.observaciones ? String(item.observaciones).trim().slice(0, 250) : null,
             user.userId,
           )
           .run();
         savedCount++;
+
+        // Sincronizar la Nota Final de la planilla como calificación RAM oficial (append-only, sin duplicar si no cambió)
+        if (notaFinalStr || condFinalStr) {
+          const isAusente =
+            condFinalStr === 'Ausente' || (notaFinalStr ? /^aus/i.test(notaFinalStr) : false);
+          const parsedNota =
+            isAusente || !notaFinalStr ? null : Number(notaFinalStr);
+          const notaFinalNum =
+            parsedNota !== null && Number.isInteger(parsedNota) ? parsedNota : null;
+          const condicionRam = condFinalStr || (isAusente ? 'Ausente' : 'Cursada');
+          const instancia =
+            condicionRam === 'Equivalencia'
+              ? 'EQUIVALENCIA'
+              : condicionRam === 'Libre'
+                ? 'LIBRE'
+                : condicionRam === 'Final'
+                  ? 'FINAL'
+                  : 'CURSADA';
+
+          const validacion = validarCalificacionRAM({
+            condicion: condicionRam as Parameters<typeof validarCalificacionRAM>[0]['condicion'],
+            nota: notaFinalNum,
+            ausente: isAusente,
+            instancia,
+            resolucionEquivalencia: null,
+            fecha: fechaRam,
+          });
+
+          if (!validacion.valido || !validacion.normalizado) {
+            ramErrors.push(
+              `Est. #${estId}: ${validacion.errores[0] ?? 'Nota/condición RAM inválida'}`,
+            );
+            continue;
+          }
+
+          const norm = validacion.normalizado;
+          const lastCal = await c.env.DB.prepare(
+            `SELECT condicion, nota, ausente
+             FROM calificaciones
+             WHERE estudiante_id = ? AND plan_id = ? AND materia_id = ?
+             ORDER BY fecha DESC, id DESC LIMIT 1`,
+          )
+            .bind(estId, catedraMeta.plan_id, catedraMeta.materia_id)
+            .first<{ condicion: string; nota: number | null; ausente: number }>();
+
+          const unchanged =
+            lastCal &&
+            lastCal.condicion === norm.condicion &&
+            (lastCal.nota ?? null) === (norm.nota ?? null) &&
+            Boolean(lastCal.ausente) === Boolean(norm.ausente);
+
+          if (!unchanged) {
+            const inscCarrera = await c.env.DB.prepare(
+              `SELECT id FROM inscripciones_carrera WHERE estudiante_id = ? AND plan_id = ? LIMIT 1`,
+            )
+              .bind(estId, catedraMeta.plan_id)
+              .first<{ id: number }>();
+
+            if (inscCarrera) {
+              const ramSnap = buildRamSnapshotForCondicion(norm.condicion);
+              const ins = await c.env.DB.prepare(
+                `INSERT INTO calificaciones
+                 (estudiante_id, inscripcion_carrera_id, plan_id, materia_id, instancia, condicion,
+                  nota, ausente, fecha, libro_folio, resolucion_equivalencia, observaciones, origen, cargada_por,
+                  ram_normativa, ram_nota_min_aprobacion, ram_acredita_aprobacion)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'SISTEMA', ?, ?, ?, ?)`,
+              )
+                .bind(
+                  estId,
+                  inscCarrera.id,
+                  catedraMeta.plan_id,
+                  catedraMeta.materia_id,
+                  norm.instancia,
+                  norm.condicion,
+                  norm.nota,
+                  norm.ausente ? 1 : 0,
+                  fechaRam,
+                  libroFolioLabel,
+                  item.observaciones ? String(item.observaciones).trim().slice(0, 250) : null,
+                  user.userId,
+                  ramSnap.ramNormativa,
+                  ramSnap.ramNotaMinAprobacion,
+                  ramSnap.ramAcreditaAprobacion ? 1 : 0,
+                )
+                .run();
+              ramSyncedCount++;
+              await writeAudit(c, {
+                accion: 'CARGA_CALIFICACION',
+                entidad: 'calificaciones',
+                entidadId: Number(ins.meta.last_row_id),
+                detalle: {
+                  origen: 'planilla_cursada',
+                  catedraId,
+                  estudianteId: estId,
+                  condicion: norm.condicion,
+                  nota: norm.nota,
+                },
+              });
+            }
+          }
+        }
       }
 
-      return c.json({ ok: true, savedCount });
+      return c.json({ ok: true, savedCount, ramSyncedCount, ramErrors });
     },
   );
 
@@ -3389,9 +3533,45 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
         esProvisoria,
       });
 
+      // Firmantes institucionales según ROM Arts. 23 y 38 (Director/a + Secretario/a Administrativo/a)
+      let directorFirma: { cargo: string; nombre: string | null } = {
+        cargo: 'Director/a — ISET N° 820',
+        nombre: null,
+      };
+      let secAdminFirma: { cargo: string; nombre: string | null } = {
+        cargo: 'Secretario/a Administrativo/a — ISET N° 820',
+        nombre: null,
+      };
+      try {
+        const orgRes = await c.env.DB.prepare(
+          `SELECT nombre_cargo, codigo_nomenclador, titular_nombre
+           FROM organigrama_cargos
+           WHERE activo = 1 AND (
+             codigo_nomenclador IN ('9-50', '9-53')
+             OR LOWER(nombre_cargo) LIKE '%dirección%'
+             OR LOWER(nombre_cargo) LIKE '%director%'
+             OR LOWER(nombre_cargo) LIKE '%secretaría administrativa%'
+           )`,
+        ).all<{ nombre_cargo: string; codigo_nomenclador: string | null; titular_nombre: string | null }>();
+        for (const r of orgRes.results ?? []) {
+          const nc = r.nombre_cargo.toLowerCase();
+          if (r.codigo_nomenclador === '9-50' || (nc.includes('dirección') && !nc.includes('vice'))) {
+            directorFirma = { cargo: r.nombre_cargo, nombre: r.titular_nombre ?? null };
+          } else if (r.codigo_nomenclador === '9-53' || nc.includes('administrativa')) {
+            secAdminFirma = { cargo: r.nombre_cargo, nombre: r.titular_nombre ?? null };
+          }
+        }
+      } catch {
+        // Organigrama opcional si aún no fue inicializado
+      }
+
       return c.json({
         tipo: esProvisoria ? 'PROVISORIA' : 'OFICIAL',
         fechaEmision,
+        firmantes: {
+          director: directorFirma,
+          secretarioAdministrativo: secAdminFirma,
+        },
         estudiante: {
           id: estudiante.id,
           dni: estudiante.dni,
@@ -5061,6 +5241,7 @@ export function createApp(): Hono<{ Bindings: Env; Variables: AppVars }> {
   registerOrganigramaRoutes(app);
   registerResumableUploadRoutes(app);
   registerAsistenteRoutes(app);
+  registerRomRoutes(app);
   registerRateLimitRoutes(app);
 
   return app;

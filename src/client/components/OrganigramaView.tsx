@@ -42,6 +42,13 @@ interface CargoRow {
   usuarioRol: string | null;
   titularNombre: string | null;
   titularEmail: string | null;
+  codigoNomenclador?: string | null;
+  cargaHoraria?: string | null;
+  situacionRevista?: string | null;
+  fechaInicioMandato?: string | null;
+  fechaFinMandato?: string | null;
+  suplenteNombre?: string | null;
+  suplenteEmail?: string | null;
   descripcion: string | null;
   orden: number;
 }
@@ -128,6 +135,13 @@ export function OrganigramaView({ notify }: Props) {
   const [usuarioId, setUsuarioId] = useState('');
   const [titularNombre, setTitularNombre] = useState('');
   const [titularEmail, setTitularEmail] = useState('');
+  const [codigoNomenclador, setCodigoNomenclador] = useState('');
+  const [cargaHoraria, setCargaHoraria] = useState('');
+  const [situacionRevista, setSituacionRevista] = useState('');
+  const [fechaInicioMandato, setFechaInicioMandato] = useState('');
+  const [fechaFinMandato, setFechaFinMandato] = useState('');
+  const [suplenteNombre, setSuplenteNombre] = useState('');
+  const [suplenteEmail, setSuplenteEmail] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [orden, setOrden] = useState('50');
   const [sincronizarCoordinador, setSincronizarCoordinador] = useState(false);
@@ -210,6 +224,13 @@ export function OrganigramaView({ notify }: Props) {
     setUsuarioId('');
     setTitularNombre('');
     setTitularEmail('');
+    setCodigoNomenclador('');
+    setCargaHoraria('');
+    setSituacionRevista('');
+    setFechaInicioMandato('');
+    setFechaFinMandato('');
+    setSuplenteNombre('');
+    setSuplenteEmail('');
     setDescripcion('');
     setOrden(String((cargos.length + 1) * 10));
     setSincronizarCoordinador(false);
@@ -225,6 +246,13 @@ export function OrganigramaView({ notify }: Props) {
     setUsuarioId(c.usuarioId ? String(c.usuarioId) : '');
     setTitularNombre(c.titularNombre ?? '');
     setTitularEmail(c.titularEmail ?? '');
+    setCodigoNomenclador(c.codigoNomenclador ?? '');
+    setCargaHoraria(c.cargaHoraria ?? '');
+    setSituacionRevista(c.situacionRevista ?? '');
+    setFechaInicioMandato(c.fechaInicioMandato ?? '');
+    setFechaFinMandato(c.fechaFinMandato ?? '');
+    setSuplenteNombre(c.suplenteNombre ?? '');
+    setSuplenteEmail(c.suplenteEmail ?? '');
     setDescripcion(c.descripcion ?? '');
     setOrden(String(c.orden));
     setSincronizarCoordinador(false);
@@ -254,6 +282,18 @@ export function OrganigramaView({ notify }: Props) {
         usuarioId: usuarioId ? Number(usuarioId) : null,
         titularNombre: titularNombre.trim() || null,
         titularEmail: titularEmail.trim() || null,
+        codigoNomenclador: codigoNomenclador.trim() || null,
+        cargaHoraria: cargaHoraria.trim() || null,
+        situacionRevista: (situacionRevista || null) as
+          | 'TITULAR'
+          | 'INTERINO'
+          | 'INTERINO_A_TERMINO'
+          | 'SUPLENTE'
+          | null,
+        fechaInicioMandato: fechaInicioMandato.trim() || null,
+        fechaFinMandato: fechaFinMandato.trim() || null,
+        suplenteNombre: suplenteNombre.trim() || null,
+        suplenteEmail: suplenteEmail.trim() || null,
         descripcion: descripcion.trim() || null,
         orden: Number(orden) || 10,
         sincronizarCoordinador,
@@ -967,6 +1007,100 @@ export function OrganigramaView({ notify }: Props) {
                   Habilitar también a este usuario como Coordinador de Mesas de Final de esta carrera
                 </label>
               )}
+            </div>
+
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/50 p-3.5 space-y-3">
+              <div className="text-xs font-bold text-[var(--accent)]">
+                Nomenclador ROM, Mandato y Suplencia (Pág. 44 / Arts. 22–72)
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Código Nomenclador</label>
+                  <select
+                    value={codigoNomenclador}
+                    onChange={(e) => setCodigoNomenclador(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 font-mono text-xs"
+                  >
+                    <option value="">Sin código</option>
+                    <option value="9-50">9-50 Director/a (30h)</option>
+                    <option value="9-51">9-51 Vicedirector/a (25h)</option>
+                    <option value="9-52">9-52 Sec. Académico/a (25h)</option>
+                    <option value="9-53">9-53 Sec. Administrativo/a (25h)</option>
+                    <option value="9-54">9-54 Bibliotecario CID (25h)</option>
+                    <option value="9-55">9-55 Bedel (25h)</option>
+                    <option value="9-56">9-56 Coord. Pol. Estudiantiles (20h)</option>
+                    <option value="9-57">9-57 Coord. de Línea (12h)</option>
+                    <option value="9-58">9-58 Coord. de Anexo (20h)</option>
+                    <option value="9-59">9-59 Resp. Centro Rec. Tecnol. (20h)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Carga horaria</label>
+                  <input
+                    type="text"
+                    value={cargaHoraria}
+                    onChange={(e) => setCargaHoraria(e.target.value)}
+                    placeholder="Ej. 25 hs reloj / 8 hs cát."
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Situación de revista</label>
+                  <select
+                    value={situacionRevista}
+                    onChange={(e) => setSituacionRevista(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-xs"
+                  >
+                    <option value="">Sin especificar</option>
+                    <option value="TITULAR">Titular</option>
+                    <option value="INTERINO">Interino</option>
+                    <option value="INTERINO_A_TERMINO">Interino a término (4 años)</option>
+                    <option value="SUPLENTE">Suplente</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Inicio de mandato</label>
+                  <input
+                    type="date"
+                    value={fechaInicioMandato}
+                    onChange={(e) => setFechaInicioMandato(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Vencimiento de mandato</label>
+                  <input
+                    type="date"
+                    value={fechaFinMandato}
+                    onChange={(e) => setFechaFinMandato(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Suplente / Reemplazante</label>
+                  <input
+                    type="text"
+                    value={suplenteNombre}
+                    onChange={(e) => setSuplenteNombre(e.target.value)}
+                    placeholder="Nombre del suplente en lista / orden de mérito"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold">Email suplente</label>
+                  <input
+                    type="email"
+                    value={suplenteEmail}
+                    onChange={(e) => setSuplenteEmail(e.target.value)}
+                    placeholder="suplente@isettrelew.edu.ar"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 font-mono text-xs"
+                  />
+                </div>
+              </div>
             </div>
 
             <div>

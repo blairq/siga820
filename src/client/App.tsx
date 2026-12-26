@@ -28,6 +28,7 @@ import {
   MoreHorizontal,
   X,
   Network,
+  Scale,
 } from 'lucide-react';
 import {
   apiFetch,
@@ -49,6 +50,7 @@ import { MobileScanBridgeView } from './components/MobileScanBridgeView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { MesasFinalView } from './components/MesasFinalView';
 import { OrganigramaView } from './components/OrganigramaView';
+import { RomGestionView } from './components/RomGestionView';
 import { GlobalNavSearch } from './components/GlobalNavSearch';
 import { GeminiChatWidget } from './components/GeminiChatWidget';
 import { navigateHash, parseCurrentHash, useHashRoute } from './lib/hash-router';
@@ -151,9 +153,8 @@ function buildNavItemsForUser(user: AuthUser): NavItem[] {
     add({ id: 'asistente', label: 'Asistente AI', icon: Sparkles, group: 'institucional' });
   }
   add({ id: 'organigrama', label: 'Organigrama', icon: Network, group: 'institucional' });
-  if (isOnlyAuditoria || hasPermission(user, 'doc_institucional:gestionar')) {
-    add({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2, group: 'institucional' });
-  }
+  add({ id: 'rom', label: 'Gestión ROM', icon: Scale, group: 'institucional' });
+  add({ id: 'doc_institucional', label: 'Doc. Institucional', icon: Building2, group: 'institucional' });
   if (isOnlyAuditoria || hasPermission(user, 'doc_academica:gestionar')) {
     add({ id: 'doc_academica', label: 'Doc. Académica', icon: GraduationCap, group: 'institucional' });
   }
@@ -625,6 +626,8 @@ export function App() {
             />
           ) : safeSection === 'organigrama' ? (
             <OrganigramaView notify={notify} />
+          ) : safeSection === 'rom' ? (
+            <RomGestionView notify={notify} />
           ) : isSharedGestionSection ? (
             <PortalGestionView
               mode={

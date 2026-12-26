@@ -212,11 +212,24 @@ export function ConstanciaPreview({ data, onClose, onToggleEquivalencias }: Prop
             <p className="text-[11px] text-slate-400">Generado por SIGA 820</p>
           </div>
 
-          <div className="flex items-end gap-6">
-            <div className="w-40 border-t border-slate-400 pt-1 text-center text-[11px] text-slate-500">
-              Firma y Sello Institucional
-              <br />
-              Secretaría ISET N° 820
+          <div className="flex flex-wrap items-end gap-5">
+            <div className="w-40 border-t border-slate-400 pt-1 text-center text-[11px] text-slate-600">
+              {data.firmantes?.secretarioAdministrativo?.nombre ? (
+                <>
+                  <strong className="text-slate-800">{data.firmantes.secretarioAdministrativo.nombre}</strong>
+                  <br />
+                </>
+              ) : null}
+              <span>{data.firmantes?.secretarioAdministrativo?.cargo ?? 'Secretario/a Administrativo/a'}</span>
+            </div>
+            <div className="w-40 border-t border-slate-400 pt-1 text-center text-[11px] text-slate-600">
+              {data.firmantes?.director?.nombre ? (
+                <>
+                  <strong className="text-slate-800">{data.firmantes.director.nombre}</strong>
+                  <br />
+                </>
+              ) : null}
+              <span>{data.firmantes?.director?.cargo ?? 'Director/a — ISET N° 820'}</span>
             </div>
             {qrUrl && (
               <div className="text-center">

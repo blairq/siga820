@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { getEffectivePermissionsForUser, requireAuth, requirePermission } from './auth';
 import type { AppVars, Env } from './env';
+import { ensureRomSchema } from './rom-routes';
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVars }>;
 
@@ -23,6 +24,16 @@ const cargoSchema = z.object({
   usuarioId: z.coerce.number().int().positive().nullable().optional(),
   titularNombre: z.string().trim().max(120).nullable().optional(),
   titularEmail: z.string().trim().max(160).nullable().optional(),
+  codigoNomenclador: z.string().trim().max(20).nullable().optional(),
+  cargaHoraria: z.string().trim().max(40).nullable().optional(),
+  situacionRevista: z
+    .enum(['TITULAR', 'INTERINO', 'INTERINO_A_TERMINO', 'SUPLENTE'])
+    .nullable()
+    .optional(),
+  fechaInicioMandato: z.string().trim().max(20).nullable().optional(),
+  fechaFinMandato: z.string().trim().max(20).nullable().optional(),
+  suplenteNombre: z.string().trim().max(120).nullable().optional(),
+  suplenteEmail: z.string().trim().max(160).nullable().optional(),
   descripcion: z.string().trim().max(500).nullable().optional(),
   orden: z.coerce.number().int().min(0).max(999).optional().default(10),
   sincronizarCoordinador: z.boolean().optional().default(false),
@@ -78,7 +89,96 @@ async function ensureOrganigramaTableAndSeed(db: D1Database): Promise<void> {
   const cnt = await db
     .prepare(`SELECT COUNT(*) AS c FROM organigrama_cargos`)
     .first<{ c: number }>();
-  if (Number(cnt?.c ?? 0) > 0) return;
+  await ensureRomSchema(db);
+  if (Number(cnt?.c ?? 0) > 0) {
+    // Asegurar códigos del Nomenclador ROM (pág. 44) y áreas faltantes del Art. 17 en bases ya inicializadas
+    const nomencladorDefaults: Array<[string, string, string, string]> = [
+      ['Dirección', '9-50', '30 hs reloj', 'INTERINO_A_TERMINO'],
+      ['Vicedirección', '9-51', '25 hs reloj', 'INTERINO_A_TERMINO'],
+      ['Secretaría Académica', '9-52', '25 hs reloj', 'INTERINO_A_TERMINO'],
+      ['Secretaría Administrativa', '9-53', '25 hs reloj', 'TITULAR'],
+      ['Bedelía / Preceptoría', '9-55', '25 hs reloj', 'TITULAR'],
+      ['Coordinación de Políticas Estudiantiles', '9-56', '20 hs reloj', 'INTERINO_A_TERMINO'],
+    ];
+    for (const [nombre, cod, ch, rev] of nomencladorDefaults) {
+      await db
+        .prepare(
+          `UPDATE organigrama_cargos
+           SET codigo_nomenclador = COALESCE(codigo_nomenclador, ?),
+               carga_horaria = COALESCE(carga_horaria, ?),
+               situacion_revista = COALESCE(situacion_revista, ?)
+           WHERE nombre_cargo = ?`,
+        )
+        .bind(cod, ch, rev, nombre)
+        .run();
+    }
+    const dirRow = await db
+      .prepare(`SELECT id FROM organigrama_cargos WHERE nombre_cargo = 'Dirección' LIMIT 1`)
+      .first<{ id: number }>();
+    const secAcadRow = await db
+      .prepare(`SELECT id FROM organigrama_cargos WHERE nombre_cargo = 'Secretaría Académica' LIMIT 1`)
+      .first<{ id: number }>();
+    const ensureArea = async (
+      nombre: string,
+      parentId: number | null,
+      categoria: (typeof CATEGORIAS_ORGANIGRAMA)[number],
+      cod: string,
+      ch: string,
+      rev: string,
+      desc: string,
+      orden: number,
+    ) => {
+      const exists = await db
+        .prepare(`SELECT id FROM organigrama_cargos WHERE codigo_nomenclador = ? OR nombre_cargo = ? LIMIT 1`)
+        .bind(cod, nombre)
+        .first<{ id: number }>();
+      if (!exists) {
+        await db
+          .prepare(
+            `INSERT INTO organigrama_cargos
+             (parent_id, nombre_cargo, categoria, codigo_nomenclador, carga_horaria, situacion_revista, descripcion, orden)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(parentId, nombre, categoria, cod, ch, rev, desc, orden)
+          .run();
+      }
+    };
+    if (dirRow) {
+      await ensureArea(
+        'Centro de Información y Documentación (CID)',
+        dirRow.id,
+        'SOPORTE',
+        '9-54',
+        '25 hs reloj',
+        'TITULAR',
+        'Organización, conservación y acceso a bibliografía y documentación académica (ROM Art. 63-67).',
+        145,
+      );
+      await ensureArea(
+        'Centro de Recursos de Apoyo Tecnológico (CRT)',
+        dirRow.id,
+        'SOPORTE',
+        '9-59',
+        '20 hs reloj',
+        'TITULAR',
+        'Gestión de recursos TIC, nodo web/campus virtual y materiales didácticos (ROM Art. 68-72).',
+        155,
+      );
+    }
+    if (secAcadRow) {
+      await ensureArea(
+        'Coordinación de Línea — Desarrollo Profesional e Investigación',
+        secAcadRow.id,
+        'COORDINACION',
+        '9-57',
+        '12 hs reloj',
+        'INTERINO_A_TERMINO',
+        'Formación continua, acompañamiento pedagógico a escuelas e investigación (ROM Art. 45-52).',
+        125,
+      );
+    }
+    return;
+  }
 
   // Seed inicial basado en ROM (Res. ST N° 138/14 — Provincia del Chubut) para ISET N° 820
   const [secUser, adminUser, docUser, planesRes] = await Promise.all([
@@ -267,6 +367,13 @@ export function registerOrganigramaRoutes(
       usuarioRol: (r.usuario_rol as string | null) ?? null,
       titularNombre: (r.titular_nombre as string | null) || (r.usuario_nombre as string | null) || null,
       titularEmail: (r.titular_email as string | null) || (r.usuario_email as string | null) || null,
+      codigoNomenclador: (r.codigo_nomenclador as string | null) ?? null,
+      cargaHoraria: (r.carga_horaria as string | null) ?? null,
+      situacionRevista: (r.situacion_revista as string | null) ?? null,
+      fechaInicioMandato: (r.fecha_inicio_mandato as string | null) ?? null,
+      fechaFinMandato: (r.fecha_fin_mandato as string | null) ?? null,
+      suplenteNombre: (r.suplente_nombre as string | null) ?? null,
+      suplenteEmail: (r.suplente_email as string | null) ?? null,
       descripcion: (r.descripcion as string | null) ?? null,
       orden: Number(r.orden ?? 10),
       updatedAt: r.updated_at,
@@ -313,8 +420,10 @@ export function registerOrganigramaRoutes(
 
     const res = await c.env.DB.prepare(
       `INSERT INTO organigrama_cargos
-       (parent_id, nombre_cargo, categoria, plan_id, usuario_id, titular_nombre, titular_email, descripcion, orden)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (parent_id, nombre_cargo, categoria, plan_id, usuario_id, titular_nombre, titular_email,
+        codigo_nomenclador, carga_horaria, situacion_revista, fecha_inicio_mandato, fecha_fin_mandato,
+        suplente_nombre, suplente_email, descripcion, orden)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         d.parentId ?? null,
@@ -324,6 +433,13 @@ export function registerOrganigramaRoutes(
         d.usuarioId ?? null,
         titularNombre,
         titularEmail,
+        d.codigoNomenclador ?? null,
+        d.cargaHoraria ?? null,
+        d.situacionRevista ?? null,
+        d.fechaInicioMandato ?? null,
+        d.fechaFinMandato ?? null,
+        d.suplenteNombre ?? null,
+        d.suplenteEmail ? d.suplenteEmail.toLowerCase() : null,
         d.descripcion ?? null,
         d.orden,
       )
@@ -402,6 +518,9 @@ export function registerOrganigramaRoutes(
       `UPDATE organigrama_cargos
        SET parent_id = ?, nombre_cargo = ?, categoria = ?, plan_id = ?,
            usuario_id = ?, titular_nombre = ?, titular_email = ?,
+           codigo_nomenclador = ?, carga_horaria = ?, situacion_revista = ?,
+           fecha_inicio_mandato = ?, fecha_fin_mandato = ?,
+           suplente_nombre = ?, suplente_email = ?,
            descripcion = ?, orden = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
        WHERE id = ?`,
     )
@@ -413,6 +532,15 @@ export function registerOrganigramaRoutes(
         nextUsuarioId,
         nextNombre,
         nextEmail,
+        d.codigoNomenclador !== undefined ? d.codigoNomenclador : (existing.codigo_nomenclador ?? null),
+        d.cargaHoraria !== undefined ? d.cargaHoraria : (existing.carga_horaria ?? null),
+        d.situacionRevista !== undefined ? d.situacionRevista : (existing.situacion_revista ?? null),
+        d.fechaInicioMandato !== undefined ? d.fechaInicioMandato : (existing.fecha_inicio_mandato ?? null),
+        d.fechaFinMandato !== undefined ? d.fechaFinMandato : (existing.fecha_fin_mandato ?? null),
+        d.suplenteNombre !== undefined ? d.suplenteNombre : (existing.suplente_nombre ?? null),
+        d.suplenteEmail !== undefined
+          ? (d.suplenteEmail ? d.suplenteEmail.toLowerCase() : null)
+          : (existing.suplente_email ?? null),
         d.descripcion !== undefined ? d.descripcion : existing.descripcion,
         d.orden ?? existing.orden,
         id,

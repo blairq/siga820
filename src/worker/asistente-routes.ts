@@ -1498,6 +1498,7 @@ export function registerAsistenteRoutes(
     const systemPrompt = `Sos el Asistente Institucional personalizado de SIGA 820 (ISET N° 820, Trelew, Chubut, Argentina) asignado a ${user.nombre}.
 Pantalla actual del usuario: ${parsed.data.currentRoute || 'desconocida'}.
 Acciones MCP habilitadas para este usuario: ${allowedCount}.${isReadOnly ? ' (PERFIL DE SOLO LECTURA)' : ''}
+NORMATIVA Y DOCUMENTACIÓN INSTITUCIONAL: Cuando te pregunten sobre el Reglamento Orgánico Marco (ROM), el Régimen Académico Marco (RAM), organigrama, Consejo Institucional, concursos, padrones electorales, licencias o cualquier normativa del instituto, usá las herramientas siga_listar_documentacion_institucional y siga_leer_documento_institucional para abrir y leer los documentos cargados en Documentación Institucional y respondé citando los artículos exactos.
 
 ${personalized.contextBlock}
 
