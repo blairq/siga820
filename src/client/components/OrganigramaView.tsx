@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  ChevronDown,
   Edit3,
   GitBranch,
+  Layers,
   Mail,
   Network,
   Plus,
@@ -12,6 +14,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
@@ -110,8 +113,9 @@ const CARGO_SUGERENCIAS = [
 export function OrganigramaView({ notify }: Props) {
   const [data, setData] = useState<OrganigramaResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [viewMode, setViewMode] = useState<'tree' | 'table'>('tree');
+  const [viewMode, setViewMode] = useState<'stratified' | 'tree' | 'table'>('stratified');
   const [search, setSearch] = useState('');
+  const [detailCargo, setDetailCargo] = useState<CargoRow | null>(null);
 
   // Modal Alta / Edición
   const [modalOpen, setModalOpen] = useState(false);
@@ -170,6 +174,31 @@ export function OrganigramaView({ notify }: Props) {
   }, [filteredCargos]);
 
   const cargoById = useMemo(() => new Map(cargos.map((c) => [c.id, c])), [cargos]);
+
+  // Estratos horizontales Top-Down (BFS desde raíces, resistente a ciclos)
+  const stratifiedLevels = useMemo(() => {
+    const levels: CargoRow[][] = [];
+    const visited = new Set<number>();
+    let current = childrenByParent.get(null) ?? [];
+    while (current.length > 0 && levels.length < 10) {
+      const uniqueRow = current.filter((c) => !visited.has(c.id));
+      if (uniqueRow.length === 0) break;
+      uniqueRow.forEach((c) => visited.add(c.id));
+      levels.push(uniqueRow);
+      const next: CargoRow[] = [];
+      for (const node of uniqueRow) {
+        const kids = childrenByParent.get(node.id) ?? [];
+        for (const k of kids) {
+          if (!visited.has(k.id)) next.push(k);
+        }
+      }
+      current = next;
+    }
+    // Por si algún nodo quedó desconectado
+    const leftovers = filteredCargos.filter((c) => !visited.has(c.id));
+    if (leftovers.length > 0) levels.push(leftovers);
+    return levels;
+  }, [childrenByParent, filteredCargos]);
 
   const openNew = (defaultParentId?: number) => {
     setEditingId(null);
@@ -395,6 +424,17 @@ export function OrganigramaView({ notify }: Props) {
           <div className="inline-flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5">
             <button
               type="button"
+              onClick={() => setViewMode('stratified')}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                viewMode === 'stratified'
+                  ? 'bg-[#0F2744] text-white dark:bg-[#0D9488]'
+                  : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" /> Estratificado
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode('tree')}
               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
                 viewMode === 'tree'
@@ -402,7 +442,7 @@ export function OrganigramaView({ notify }: Props) {
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              <GitBranch className="h-3.5 w-3.5" /> Organigrama
+              <GitBranch className="h-3.5 w-3.5" /> Árbol
             </button>
             <button
               type="button"
@@ -433,8 +473,89 @@ export function OrganigramaView({ notify }: Props) {
         </div>
       </div>
 
-      {/* Vista Árbol o Tabla */}
-      {viewMode === 'tree' ? (
+      {/* Vista Estratificada Top-Down Horizontal, Árbol o Tabla */}
+      {viewMode === 'stratified' ? (
+        <div className="space-y-1">
+          {stratifiedLevels.length === 0 ? (
+            <div className="siga-card p-8 text-center text-xs text-[var(--text-muted)]">
+              No se encontraron cargos con ese filtro.
+            </div>
+          ) : (
+            stratifiedLevels.map((levelNodes, idx) => (
+              <div key={idx}>
+                {idx > 0 && (
+                  <div className="flex flex-col items-center py-1.5 text-[var(--border-strong)]">
+                    <div className="h-4 w-0.5 bg-[var(--border-strong)]" />
+                    <ChevronDown className=" -mt-1.5 h-4 w-4 text-[var(--accent)]" />
+                  </div>
+                )}
+                <div className="siga-card p-4">
+                  <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--border)]/70 pb-2">
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-[var(--accent)]">
+                      Nivel {idx + 1} · {idx === 0 ? 'Conducción Superior' : idx === 1 ? 'Dirección Ejecutiva' : idx === 2 ? 'Gestión, Coordinación y Jefaturas' : 'Áreas Operativas y Subcargos'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                      {levelNodes.length} {levelNodes.length === 1 ? 'cargo' : 'cargos'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap justify-center gap-3">
+                    {levelNodes.map((cargo) => {
+                      const meta = CATEGORIA_META[cargo.categoria] ?? CATEGORIA_META.COORDINACION;
+                      const parent = cargo.parentId ? cargoById.get(cargo.parentId) : null;
+                      const subCount = (childrenByParent.get(cargo.id) ?? []).length;
+                      return (
+                        <button
+                          key={cargo.id}
+                          type="button"
+                          onClick={() => setDetailCargo(cargo)}
+                          className={`group flex min-w-[230px] max-w-[290px] flex-1 flex-col justify-between rounded-xl border bg-[var(--bg)] p-3.5 text-left transition hover:-translate-y-0.5 hover:border-[var(--accent)] hover:shadow-md ${meta.border}`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${meta.badge}`}>
+                                {meta.label}
+                              </span>
+                              {subCount > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-muted)]">
+                                  <Users className="h-3 w-3" /> {subCount}
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="mt-2 font-display text-sm font-bold leading-snug text-[var(--text)] group-hover:text-[var(--accent)]">
+                              {cargo.nombreCargo}
+                            </h3>
+
+                            {cargo.planNombre && (
+                              <p className="mt-1 inline-block rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent)]">
+                                {cargo.planNombre}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="mt-3 border-t border-[var(--border)]/60 pt-2 text-[11px]">
+                            <p className="truncate font-semibold text-[var(--text)]">
+                              {cargo.titularNombre || (
+                                <span className="italic text-[var(--text-muted)]">Vacante / sin asignar</span>
+                              )}
+                            </p>
+                            {parent && (
+                              <p className="mt-0.5 truncate text-[var(--text-muted)]">
+                                Depende de: {parent.nombreCargo}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : viewMode === 'tree' ? (
         <div className="space-y-2">
           {roots.length === 0 ? (
             <div className="siga-card p-8 text-center text-xs text-[var(--text-muted)]">
@@ -511,6 +632,176 @@ export function OrganigramaView({ notify }: Props) {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Detalle de Cargo (al hacer clic en una tarjeta horizontal) */}
+      {detailCargo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setDetailCargo(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {(() => {
+              const meta = CATEGORIA_META[detailCargo.categoria] ?? CATEGORIA_META.COORDINACION;
+              const parent = detailCargo.parentId ? cargoById.get(detailCargo.parentId) : null;
+              const subs = cargos.filter((x) => x.parentId === detailCargo.id);
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] p-5">
+                    <div>
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.badge}`}>
+                        {meta.label}
+                      </span>
+                      <h3 className="mt-2 font-display text-xl font-bold text-[var(--text)]">
+                        {detailCargo.nombreCargo}
+                      </h3>
+                      {detailCargo.planNombre && (
+                        <p className="mt-1 inline-block rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-xs font-semibold text-[var(--accent)]">
+                          Carrera vinculada: {detailCargo.planNombre} ({detailCargo.planCodigo})
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailCargo(null)}
+                      className="rounded-lg p-1 hover:bg-[var(--bg-subtle)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-4 p-5 text-xs">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                        <p className="text-[11px] font-semibold text-[var(--text-muted)]">Titular asignado</p>
+                        <p className="mt-1 font-semibold text-[var(--text)]">
+                          {detailCargo.titularNombre || (
+                            <span className="italic text-[var(--text-muted)]">Vacante / sin asignar</span>
+                          )}
+                        </p>
+                        {detailCargo.usuarioRol && (
+                          <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                            Rol en SIGA: {detailCargo.usuarioRol}
+                          </p>
+                        )}
+                      </div>
+                      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                        <p className="text-[11px] font-semibold text-[var(--text-muted)]">Correo institucional</p>
+                        {detailCargo.titularEmail ? (
+                          <a
+                            href={`mailto:${detailCargo.titularEmail}`}
+                            className="mt-1 inline-flex items-center gap-1 break-all font-mono text-xs font-semibold text-[var(--accent)] hover:underline"
+                          >
+                            <Mail className="h-3.5 w-3.5 shrink-0" /> {detailCargo.titularEmail}
+                          </a>
+                        ) : (
+                          <p className="mt-1 italic text-[var(--text-muted)]">Sin correo vinculado</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)]/40 p-3">
+                      <p className="text-[11px] font-semibold text-[var(--text-muted)]">Dependencia jerárquica</p>
+                      {parent ? (
+                        <button
+                          type="button"
+                          onClick={() => setDetailCargo(parent)}
+                          className="mt-1 inline-flex items-center gap-1.5 font-semibold text-[var(--accent)] hover:underline"
+                        >
+                          Depende de: {parent.nombreCargo}
+                        </button>
+                      ) : (
+                        <p className="mt-1 font-semibold text-[var(--text)]">Nivel superior del organigrama</p>
+                      )}
+                    </div>
+
+                    {detailCargo.descripcion && (
+                      <div className="rounded-xl border border-[var(--border)] p-3">
+                        <p className="text-[11px] font-semibold text-[var(--text-muted)]">
+                          Misiones y funciones / observaciones
+                        </p>
+                        <p className="mt-1 leading-relaxed text-[var(--text)]">{detailCargo.descripcion}</p>
+                      </div>
+                    )}
+
+                    {subs.length > 0 && (
+                      <div className="rounded-xl border border-[var(--border)] p-3">
+                        <p className="mb-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                          Cargos dependientes directos ({subs.length})
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {subs.map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setDetailCargo(s)}
+                              className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--text)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                            >
+                              {s.nombreCargo}
+                              {s.titularNombre ? ` · ${s.titularNombre}` : ''}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-5 py-3.5">
+                    {canEdit ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pid = detailCargo.id;
+                            setDetailCargo(null);
+                            openNew(pid);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[var(--border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--bg-subtle)]"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Subcargo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = detailCargo;
+                            setDetailCargo(null);
+                            openEdit(target);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl bg-[#0F2744] px-3 py-1.5 text-xs font-bold text-white dark:bg-[#0D9488]"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" /> Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const target = detailCargo;
+                            setDetailCargo(null);
+                            await handleDelete(target);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/35 px-3 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Eliminar
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[var(--text-muted)]">Modo solo lectura</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDetailCargo(null)}
+                      className="rounded-xl border border-[var(--border)] px-4 py-1.5 text-xs font-semibold"
+                    >
+                      Cerrar
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
