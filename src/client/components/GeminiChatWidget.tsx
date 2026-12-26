@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BookOpen,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   Download,
@@ -26,6 +27,7 @@ import {
 import { apiFetch, AuthUser, hasPermission } from '../lib/api';
 import { navigateHash } from '../lib/hash-router';
 import { AssistantMarkdown } from './AssistantMarkdown';
+import { AssistantCameraModal, type CapturedImagePayload } from './AssistantCameraModal';
 
 interface AsistenteStatus {
   configured: boolean;
@@ -274,6 +276,8 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [confirmDeleteIdx, setConfirmDeleteIdx] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -392,6 +396,55 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
             'Armame un listado de aulas registradas para descargar',
             'Dame una guía para crear una cátedra y asignarle aula',
           ];
+
+  const appendAttachment = (img: CapturedImagePayload) => {
+    setErrorMsg(null);
+    setAttachments((prev) => {
+      if (prev.length >= 2) {
+        setErrorMsg('Máximo 2 imágenes adjuntas por mensaje. Eliminá una para agregar otra.');
+        return prev;
+      }
+      return [...prev, img];
+    });
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    if (!canUploadImages) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length === 0) return;
+    e.preventDefault();
+    setErrorMsg(null);
+    const allowed = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    for (const file of imageFiles) {
+      const mime = allowed.has(file.type) ? file.type : 'image/png';
+      if (file.size > 4 * 1024 * 1024) {
+        setErrorMsg('La imagen pegada supera el límite de 4 MB.');
+        continue;
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen pegada'));
+        reader.readAsDataURL(file);
+      });
+      const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png';
+      const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+      appendAttachment({
+        name: file.name && file.name !== 'image.png' ? file.name : `captura-${stamp}.${ext}`,
+        mimeType: mime as ImageAttachment['mimeType'],
+        dataBase64: dataUrl.replace(/^data:[^;]+;base64,/, ''),
+        previewUrl: dataUrl,
+      });
+    }
+  };
 
   const handlePickImage = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -800,30 +853,65 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
   );
 
   const renderInputBar = () => (
-    <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3.5">
+    <div
+      onPaste={(e) => void handlePaste(e)}
+      className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] p-3.5"
+    >
       {attachments.length > 0 && (
-        <div className="mb-2.5 flex flex-wrap gap-2">
-          {attachments.map((att, idx) => (
-            <div
-              key={idx}
-              className="relative flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1.5 pr-7"
-            >
-              <img
-                src={att.previewUrl}
-                alt={att.name}
-                className="h-9 w-9 rounded-lg object-cover"
-              />
-              <span className="max-w-[140px] truncate text-xs font-semibold">{att.name}</span>
-              <button
-                type="button"
-                onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label="Quitar imagen"
-                className="absolute right-1.5 top-1.5 rounded p-0.5 text-[var(--text-muted)] hover:text-rose-600"
+        <div className="mb-3 space-y-2">
+          <div className="flex flex-wrap gap-2.5">
+            {attachments.map((att, idx) => (
+              <div
+                key={idx}
+                className="relative flex w-24 flex-col items-center rounded-xl border border-[var(--border)] bg-[var(--bg)] p-1.5 shadow-xs"
               >
-                <X className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteIdx(idx)}
+                  aria-label={`Eliminar ${att.name}`}
+                  title="Eliminar archivo"
+                  className="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white shadow-md transition hover:scale-105 hover:bg-rose-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="h-16 w-full rounded-lg object-cover"
+                />
+                <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-[var(--text-muted)]">
+                  {att.name}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {confirmDeleteIdx !== null && attachments[confirmDeleteIdx] && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs">
+              <span className="font-semibold text-rose-800 dark:text-rose-200">
+                ¿Eliminar archivo «{attachments[confirmDeleteIdx].name}»?
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteIdx(null)}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-bold text-[var(--text)]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachments((prev) => prev.filter((_, i) => i !== confirmDeleteIdx));
+                    setConfirmDeleteIdx(null);
+                  }}
+                  className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
+                >
+                  Eliminar
+                </button>
+              </div>
             </div>
-          ))}
+          )}
         </div>
       )}
       <form
@@ -847,11 +935,21 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
               type="button"
               disabled={sending || attachments.length >= 2}
               onClick={() => fileInputRef.current?.click()}
-              title="Adjuntar imagen (PNG/JPEG/WEBP, máx. 4 MB)"
+              title="Adjuntar imagen (o pegá con Ctrl+V / Cmd+V)"
               aria-label="Adjuntar imagen"
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
             >
               <ImagePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={sending || attachments.length >= 2}
+              onClick={() => setCameraModalOpen(true)}
+              title="Escanear con cámara (PC o celular por QR)"
+              aria-label="Escanear con cámara"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+            >
+              <Camera className="h-4 w-4" />
             </button>
           </>
         )}
@@ -860,7 +958,11 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={sending}
-          placeholder="Escribí tu consulta, pedí una guía o un listado..."
+          placeholder={
+            canUploadImages
+              ? 'Escribí, pegá una captura (Ctrl+V) o pedí un listado...'
+              : 'Escribí tu consulta, pedí una guía o un listado...'
+          }
           className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
         />
         <button
@@ -872,6 +974,12 @@ export function GeminiChatWidget({ user, currentRoute, mode = 'floating' }: Prop
           <Send className="h-4 w-4" />
         </button>
       </form>
+      {cameraModalOpen && (
+        <AssistantCameraModal
+          onCaptured={appendAttachment}
+          onClose={() => setCameraModalOpen(false)}
+        />
+      )}
     </div>
   );
 

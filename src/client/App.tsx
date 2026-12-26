@@ -51,6 +51,7 @@ import { AuditoriaView } from './views/AuditoriaView';
 import { PortalGestionView } from './components/PortalGestionView';
 import { AdminSetupView } from './components/AdminSetupView';
 import { AdminAvanzadoView } from './components/AdminAvanzadoView';
+import { MobileScanBridgeView } from './components/MobileScanBridgeView';
 import { CatedrasAbmView } from './components/CatedrasAbmView';
 import { McpTokensView } from './components/McpTokensView';
 import { MesasFinalView } from './components/MesasFinalView';
@@ -265,7 +266,7 @@ export function App() {
   useEffect(() => {
     if (checkingAuth) return;
     if (!user) {
-      if (!hashRoute.path.startsWith('/login')) {
+      if (!hashRoute.path.startsWith('/login') && !hashRoute.path.startsWith('/scan-movil/')) {
         navigateHash('/login', { replace: true });
       }
       return;
@@ -393,6 +394,11 @@ export function App() {
     setActiveSectionState('inicio');
     navigateHash('/login', { replace: true });
   };
+
+  // Puente público de escaneo móvil por QR efímero (#/scan-movil/<token>)
+  if (hashRoute.segments[0] === 'scan-movil' && hashRoute.segments[1]) {
+    return <MobileScanBridgeView token={hashRoute.segments[1]} />;
+  }
 
   if (checkingAuth) {
     return (

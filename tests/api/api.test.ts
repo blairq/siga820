@@ -1925,6 +1925,48 @@ describe('SIGA 820 API Integration Tests', () => {
       });
       expect(imgBlocked.status).toBe(403);
       env.GEMINI_API_KEY = undefined;
+
+      // 6. Puente QR de escaneo móvil: bloqueado a ESTUDIANTE (403), flujo completo en DOCENTE y limpieza automática
+      expect((await api('POST', '/api/asistente/scan-session', { cookie: estCookie })).status).toBe(403);
+      const scanCreate = await api('POST', '/api/asistente/scan-session', { cookie: docCookie });
+      expect(scanCreate.status).toBe(200);
+      const { token: scanToken } = (await scanCreate.json()) as { token: string };
+      expect(scanToken.length).toBeGreaterThan(20);
+
+      const infoRes = await api('GET', `/api/asistente/scan-session/${scanToken}/info`);
+      expect(infoRes.status).toBe(200);
+
+      const uploadRes = await api('POST', `/api/asistente/scan-session/${scanToken}/upload`, {
+        body: {
+          mimeType: 'image/png',
+          dataBase64:
+            'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGO4o6ZGEmIY1TCqYfhqAAATqigQ9JeO5gAAAABJRU5ErkJggg==',
+          name: 'hoja-escaneada.png',
+        },
+      });
+      expect(uploadRes.status).toBe(200);
+
+      // Segundo upload sobre el mismo QR es rechazado (un solo uso)
+      const secondUpload = await api('POST', `/api/asistente/scan-session/${scanToken}/upload`, {
+        body: {
+          mimeType: 'image/png',
+          dataBase64:
+            'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklEQVR4nGO4o6ZGEmIY1TCqYfhqAAATqigQ9JeO5gAAAABJRU5ErkJggg==',
+        },
+      });
+      expect(secondUpload.status).toBe(410);
+
+      // Polling de la PC recibe la imagen y la borra de la BD al consumirla
+      const poll1 = (await (
+        await api('GET', `/api/asistente/scan-session/${scanToken}`, { cookie: docCookie })
+      ).json()) as { status: string; name?: string };
+      expect(poll1.status).toBe('UPLOADED');
+      expect(poll1.name).toBe('hoja-escaneada.png');
+
+      const poll2 = (await (
+        await api('GET', `/api/asistente/scan-session/${scanToken}`, { cookie: docCookie })
+      ).json()) as { status: string };
+      expect(poll2.status).toBe('EXPIRED');
     });
 
     it('supports configurable API and assistant rate limiting via /api/admin/advanced/rate-limit', async () => {

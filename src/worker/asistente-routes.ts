@@ -768,6 +768,20 @@ async function ensureAsistenteTables(db: Env['DB']): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS asistente_scan_sessions (
+        token TEXT PRIMARY KEY,
+        usuario_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'WAITING',
+        mime_type TEXT,
+        nombre_archivo TEXT,
+        data_base64 TEXT,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      )`,
+    )
+    .run();
 }
 
 async function logAsistenteUsage(
@@ -1214,6 +1228,155 @@ export function registerAsistenteRoutes(
       });
     },
   );
+
+  // =========================================================================
+  // Puente efímero de escaneo móvil por QR (TTL 10 min, un solo uso)
+  // =========================================================================
+  app.post(
+    '/api/asistente/scan-session',
+    requirePermission('asistente:subir_imagenes'),
+    async (c) => {
+      await ensureAsistenteTables(c.env.DB);
+      const user = c.get('user')!;
+      // Limpiar sesiones vencidas o ya consumidas
+      await c.env.DB.prepare(
+        `DELETE FROM asistente_scan_sessions
+         WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            OR status = 'CONSUMED'`,
+      ).run();
+
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      let bin = '';
+      for (const b of bytes) bin += String.fromCharCode(b);
+      const token = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+
+      await c.env.DB.prepare(
+        `INSERT INTO asistente_scan_sessions (token, usuario_id, status, expires_at)
+         VALUES (?, ?, 'WAITING', ?)`,
+      )
+        .bind(token, user.userId, expiresAt)
+        .run();
+
+      return c.json({
+        ok: true,
+        token,
+        expiresAt,
+        mobileHash: `#/scan-movil/${token}`,
+      });
+    },
+  );
+
+  app.get(
+    '/api/asistente/scan-session/:token',
+    requirePermission('asistente:subir_imagenes'),
+    async (c) => {
+      await ensureAsistenteTables(c.env.DB);
+      const user = c.get('user')!;
+      const token = String(c.req.param('token') || '').trim();
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) {
+        return c.json({ error: 'Token inválido.' }, 400);
+      }
+
+      const row = await c.env.DB.prepare(
+        `SELECT status, mime_type, nombre_archivo, data_base64, expires_at
+         FROM asistente_scan_sessions
+         WHERE token = ? AND usuario_id = ?`,
+      )
+        .bind(token, user.userId)
+        .first<{
+          status: string;
+          mime_type: string | null;
+          nombre_archivo: string | null;
+          data_base64: string | null;
+          expires_at: string;
+        }>();
+
+      if (!row) {
+        return c.json({ status: 'EXPIRED' });
+      }
+      if (row.expires_at < new Date().toISOString()) {
+        await c.env.DB.prepare(`DELETE FROM asistente_scan_sessions WHERE token = ?`)
+          .bind(token)
+          .run();
+        return c.json({ status: 'EXPIRED' });
+      }
+
+      if (row.status === 'UPLOADED' && row.data_base64 && row.mime_type) {
+        // Consumir y borrar de inmediato para no acumular bytes en la BD
+        await c.env.DB.prepare(`DELETE FROM asistente_scan_sessions WHERE token = ?`)
+          .bind(token)
+          .run();
+        return c.json({
+          status: 'UPLOADED',
+          mimeType: row.mime_type,
+          name: row.nombre_archivo || 'escaneo-movil.jpg',
+          dataBase64: row.data_base64,
+        });
+      }
+
+      return c.json({ status: 'WAITING', expiresAt: row.expires_at });
+    },
+  );
+
+  // Público con token criptográfico de 10 minutos (para abrir desde la cámara del celular)
+  app.get('/api/asistente/scan-session/:token/info', async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const token = String(c.req.param('token') || '').trim();
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) {
+      return c.json({ valid: false, error: 'Enlace inválido.' }, 400);
+    }
+    const row = await c.env.DB.prepare(
+      `SELECT status, expires_at FROM asistente_scan_sessions WHERE token = ?`,
+    )
+      .bind(token)
+      .first<{ status: string; expires_at: string }>();
+
+    if (!row || row.status !== 'WAITING' || row.expires_at < new Date().toISOString()) {
+      return c.json({ valid: false, error: 'El código QR venció o ya fue utilizado.' }, 410);
+    }
+    return c.json({ valid: true, expiresAt: row.expires_at });
+  });
+
+  app.post('/api/asistente/scan-session/:token/upload', async (c) => {
+    await ensureAsistenteTables(c.env.DB);
+    const token = String(c.req.param('token') || '').trim();
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) {
+      return c.json({ error: 'Enlace inválido.' }, 400);
+    }
+    const row = await c.env.DB.prepare(
+      `SELECT status, expires_at FROM asistente_scan_sessions WHERE token = ?`,
+    )
+      .bind(token)
+      .first<{ status: string; expires_at: string }>();
+
+    if (!row || row.status !== 'WAITING' || row.expires_at < new Date().toISOString()) {
+      return c.json({ error: 'El código QR venció o ya fue utilizado. Generá uno nuevo en tu PC.' }, 410);
+    }
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = imageAttachmentSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Imagen inválida (solo PNG, JPEG o WEBP hasta 4 MB).' }, 400);
+    }
+    const cleanB64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+    const magic = validateImageBase64Magic(parsed.data.mimeType, cleanB64);
+    if (!magic.ok) {
+      return c.json({ error: magic.error || 'Archivo de imagen inválido.' }, 400);
+    }
+
+    const fileName = parsed.data.name || `escaneo-movil-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.jpg`;
+    await c.env.DB.prepare(
+      `UPDATE asistente_scan_sessions
+       SET status = 'UPLOADED', mime_type = ?, nombre_archivo = ?, data_base64 = ?
+       WHERE token = ? AND status = 'WAITING'`,
+    )
+      .bind(parsed.data.mimeType, fileName, cleanB64, token)
+      .run();
+
+    return c.json({ ok: true, name: fileName });
+  });
 
   // POST /api/asistente/chat — Asistente conversacional con Tool Search sobre MCP
   // con los permisos EXACTOS del usuario autenticado (sin inflar el prompt con 38 tools).
